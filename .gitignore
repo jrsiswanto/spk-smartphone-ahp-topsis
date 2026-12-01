@@ -1,0 +1,13 @@
+# Folder library React (jangan di-push)
+node_modules/
+frontend/node_modules/
+
+# Hasil build
+dist/
+frontend/dist/
+
+# File konfigurasi rahasia & bawaan OS
+.env
+.env.local
+.DS_Store
+Thumbs.db
