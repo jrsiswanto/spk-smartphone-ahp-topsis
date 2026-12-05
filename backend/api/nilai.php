@@ -3,18 +3,21 @@
  * Endpoint Matriks Data Nilai Kriteria (Alternatif x Kriteria)
  * GET  -> Ambil matriks seluruh smartphone aktif x kriteria aktif (Login)
  *         ?action=template_csv -> Unduh template CSV matriks nilai (Admin)
- * POST -> Simpan perubahan nilai per smartphone / batch (Admin)
+ * POST -> Simpan/hapus perubahan nilai per smartphone / batch (Admin)
+ * DELETE -> Hapus satu nilai alternatif (Admin)
  *         ?action=import_csv -> Import massal matriks nilai dari file CSV (Admin)
  */
 
 require_once __DIR__ . '/../config/cors.php';
 require_once __DIR__ . '/../config/koneksi.php';
 require_once __DIR__ . '/../config/auth_helper.php';
+require_once __DIR__ . '/../helpers/import_file.php';
+require_once __DIR__ . '/../helpers/domain_validation.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 
-function fetchActiveKriteria(mysqli $conn): array {
+function fetchActiveKriteria(PdoCompatConnection $conn): array {
     $res = $conn->query("SELECT id, kode, nama, jenis, satuan FROM kriteria WHERE status_aktif = 1 ORDER BY id ASC");
     $list = [];
     while ($row = $res->fetch_assoc()) {
@@ -66,13 +69,15 @@ if ($method === 'GET') {
     $search = trim((string)($_GET['search'] ?? ''));
 
     $sqlAlt = "SELECT id, kode, merek, model, chipset, tahun_rilis, status_aktif FROM alternatif WHERE status_aktif = 1";
+    $queryParams = [];
     if ($search !== '') {
-        $sEsc = $conn->real_escape_string($search);
-        $sqlAlt .= " AND (kode LIKE '%{$sEsc}%' OR merek LIKE '%{$sEsc}%' OR model LIKE '%{$sEsc}%')";
+        $sqlAlt .= ' AND (kode LIKE ? OR merek LIKE ? OR model LIKE ?)';
+        $needle = "%{$search}%";
+        $queryParams = [$needle, $needle, $needle];
     }
     $sqlAlt .= " ORDER BY kode ASC, id ASC";
 
-    $resAlt = $conn->query($sqlAlt);
+    $resAlt = $conn->query($sqlAlt, $queryParams);
     $rows = [];
     $ids = [];
     while ($a = $resAlt->fetch_assoc()) {
@@ -123,25 +128,27 @@ if ($method === 'GET') {
 // Operasi tulis khusus Admin
 requireAdmin($conn);
 
-if ($method === 'POST' && $action === 'import_csv') {
-    if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
-        sendJson(false, 'File CSV wajib diunggah.', null, 400);
+if ($method === 'POST' && in_array($action, ['import_csv', 'preview_import'], true)) {
+    try {
+        $extension = validateSpreadsheetUpload($_FILES['file'] ?? []);
+        $parsedFile = readSpreadsheetRows($_FILES['file']['tmp_name'], $extension);
+    } catch (Throwable $e) {
+        sendJson(false, $e->getMessage(), null, 400);
     }
-
-    $tmpPath = $_FILES['file']['tmp_name'];
-    $handle = fopen($tmpPath, 'r');
-    if (!$handle) {
-        sendJson(false, 'Gagal membaca file CSV.', null, 500);
+    $allRows = $parsedFile['rows'];
+    if (!$allRows) sendJson(false, 'File kosong.', null, 400);
+    $validation = validateNilaiImportRows($conn, $allRows, fetchActiveKriteria($conn));
+    if ($action === 'preview_import') {
+        sendJson(true, count($validation['errors']) ? 'Pratinjau menemukan kesalahan validasi.' : 'Pratinjau matriks nilai valid.', [
+            'headers' => $allRows[0],
+            'rows' => array_slice(array_slice($allRows, 1), 0, 10),
+            'total_baris' => max(0, count($allRows) - 1),
+            'validasi' => $validation,
+        ]);
     }
-
-    $firstLine = fgets($handle);
-    if ($firstLine === false) {
-        fclose($handle);
-        sendJson(false, 'File CSV kosong.', null, 400);
-    }
-    $firstLine = preg_replace('/^\xEF\xBB\xBF/', '', $firstLine);
-    $delimiter = (substr_count($firstLine, ';') > substr_count($firstLine, ',')) ? ';' : ',';
-    rewind($handle);
+    if ($validation['errors']) sendJson(false, 'Import dibatalkan. Perbaiki seluruh kesalahan validasi terlebih dahulu.', ['validasi' => $validation], 422);
+    $delimiter = $parsedFile['delimiter'];
+    $handle = spreadsheetRowsAsStream($allRows, $delimiter);
 
     $rawHeaders = fgetcsv($handle, 0, $delimiter);
     if (!$rawHeaders || count($rawHeaders) < 2) {
@@ -195,6 +202,8 @@ if ($method === 'POST' && $action === 'import_csv') {
     $detailGagal = [];
     $lineNo = 1;
 
+    $conn->begin_transaction();
+    try {
     while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
         $lineNo++;
         $nonEmpty = array_filter($row, fn($v) => trim((string)$v) !== '');
@@ -236,13 +245,18 @@ if ($method === 'POST' && $action === 'import_csv') {
 
         foreach ($parsed as $kid => $val) {
             $stmtUpsert->bind_param('iid', $aid, $kid, $val);
-            $stmtUpsert->execute();
+            if (!$stmtUpsert->execute()) throw new RuntimeException('Gagal menyimpan nilai pada baris ' . $lineNo . ': ' . $stmtUpsert->error);
         }
         $berhasil++;
     }
 
     fclose($handle);
     $stmtUpsert->close();
+    $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        sendJson(false, 'Import dibatalkan dan seluruh perubahan di-rollback: ' . $e->getMessage(), ['berhasil'=>0,'gagal'=>count($validation['records'])], 500);
+    }
 
     sendJson(true, "Import CSV nilai selesai: {$berhasil} baris berhasil diperbarui, {$gagal} baris gagal.", [
         'total_baris' => $totalBaris,
@@ -268,9 +282,7 @@ if ($method === 'POST') {
         sendJson(false, 'Format payload tidak valid. Kirim alternatif_id dan objek nilai.', null, 400);
     }
 
-    $stmt = $conn->prepare("INSERT INTO penilaian (alternatif_id, kriteria_id, nilai) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)");
-    $updatedCount = 0;
-
+    $operations = [];
     foreach ($items as $item) {
         $aid = (int)($item['alternatif_id'] ?? 0);
         $nilaiMap = $item['nilai'] ?? [];
@@ -278,20 +290,66 @@ if ($method === 'POST') {
             sendJson(false, 'ID alternatif atau nilai tidak valid.', null, 400);
         }
         foreach ($nilaiMap as $kid => $val) {
-            if ($val === '' || $val === null) continue;
-            if (!is_numeric($val) || (float)$val <= 0) {
-                sendJson(false, 'Semua nilai kriteria harus berupa angka lebih besar dari 0.', null, 400);
-            }
             $kidInt = (int)$kid;
-            $valFloat = (float)$val;
-            $stmt->bind_param('iid', $aid, $kidInt, $valFloat);
-            $stmt->execute();
-            $updatedCount++;
+            if ($kidInt <= 0) {
+                sendJson(false, 'ID kriteria tidak valid.', null, 400);
+            }
+            $pair = $conn->prepare('SELECT a.id AS alternatif_id, k.id AS kriteria_id, k.nama, k.satuan FROM alternatif a JOIN kriteria k ON k.status_aktif = 1 WHERE a.id = ? AND a.status_aktif = 1 AND k.id = ? LIMIT 1');
+            $pair->bind_param('ii', $aid, $kidInt);
+            $pair->execute();
+            $criterion = $pair->get_result()->fetch_assoc();
+            $pair->close();
+            if (!$criterion) sendJson(false, 'Smartphone dan kriteria harus tersedia serta aktif.', null, 422);
+            if ($val !== '' && $val !== null) {
+                $reason = validateCriterionValue($val, $criterion);
+                if ($reason) sendJson(false, "Nilai {$criterion['nama']} {$reason}.", null, 400);
+            }
+            $operations[] = ['aid'=>$aid,'kid'=>$kidInt,'value'=>($val === '' || $val === null) ? null : (float)$val];
         }
     }
-    $stmt->close();
+    $conn->begin_transaction();
+    try {
+        foreach ($operations as $op) {
+            if ($op['value'] === null) {
+                $stmt = $conn->prepare('DELETE FROM penilaian WHERE alternatif_id = ? AND kriteria_id = ?');
+                $stmt->bind_param('ii', $op['aid'], $op['kid']);
+            } else {
+                $stmt = $conn->prepare('INSERT INTO penilaian (alternatif_id, kriteria_id, nilai) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)');
+                $stmt->bind_param('iid', $op['aid'], $op['kid'], $op['value']);
+            }
+            if (!$stmt->execute()) throw new RuntimeException($stmt->error);
+            $stmt->close();
+        }
+        $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        sendJson(false, 'Tidak ada perubahan nilai yang disimpan: ' . $e->getMessage(), null, 500);
+    }
 
-    sendJson(true, "Berhasil menyimpan {$updatedCount} nilai kriteria.");
+    sendJson(true, 'Berhasil menyimpan/menghapus ' . count($operations) . ' nilai kriteria.');
+}
+
+if ($method === 'DELETE') {
+    $body = getJsonBody();
+    $altId = (int)($body['alternatif_id'] ?? 0);
+    $kriteriaId = (int)($body['kriteria_id'] ?? 0);
+    if ($altId <= 0 || $kriteriaId <= 0) {
+        sendJson(false, 'ID alternatif dan kriteria wajib diisi.', null, 400);
+    }
+    $pair = $conn->prepare('SELECT 1 FROM alternatif a JOIN kriteria k ON k.status_aktif = 1 WHERE a.id = ? AND a.status_aktif = 1 AND k.id = ? LIMIT 1');
+    $pair->bind_param('ii', $altId, $kriteriaId);
+    $pair->execute();
+    $validPair = $pair->get_result()->num_rows === 1;
+    $pair->close();
+    if (!$validPair) sendJson(false, 'Smartphone dan kriteria harus tersedia serta aktif.', null, 422);
+    $stmt = $conn->prepare('DELETE FROM penilaian WHERE alternatif_id = ? AND kriteria_id = ?');
+    $stmt->bind_param('ii', $altId, $kriteriaId);
+    if (!$stmt->execute()) {
+        sendJson(false, 'Gagal menghapus nilai kriteria.', null, 500);
+    }
+    $stmt->close();
+    if ($stmt->affected_rows !== 1) sendJson(false, 'Nilai alternatif tidak ditemukan.', null, 404);
+    sendJson(true, 'Nilai alternatif berhasil dihapus.');
 }
 
 sendJson(false, 'Metode HTTP tidak didukung.', null, 405);

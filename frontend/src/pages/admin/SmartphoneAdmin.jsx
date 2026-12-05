@@ -42,6 +42,7 @@ export default function SmartphoneAdmin() {
   // Modal Import CSV
   const [importOpen, setImportOpen] = useState(false);
   const [csvFile, setCsvFile] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState(null);
 
@@ -156,23 +157,30 @@ export default function SmartphoneAdmin() {
   async function handleImportCsv(e) {
     e.preventDefault();
     if (!csvFile) {
-      showToast('Pilih file .csv terlebih dahulu.', 'error');
+      showToast('Pilih file CSV atau XLSX terlebih dahulu.', 'error');
       return;
     }
     setImporting(true);
-    setImportReport(null);
     try {
       const fd = new FormData();
       fd.append('file', csvFile);
-      const res = await apiFetch('smartphone.php?action=import_csv', {
+      const action = previewReport ? 'import_csv' : 'preview_import';
+      const res = await apiFetch(`smartphone.php?action=${action}`, {
         method: 'POST',
         body: fd,
       });
       if (!res.success) {
-        showToast(res.message || 'Gagal mengimpor CSV.', 'error');
+        showToast(res.message || 'Gagal memproses file import.', 'error');
+        return;
+      }
+      if (action === 'preview_import') {
+        setPreviewReport(res.data);
+        setImportReport(null);
+        showToast(res.data?.validasi?.errors?.length ? `Ditemukan ${res.data.validasi.errors.length} kesalahan; import diblokir.` : 'Pratinjau valid. Periksa sebelum melanjutkan import.', res.data?.validasi?.errors?.length ? 'error' : 'success');
         return;
       }
       setImportReport(res.data);
+      setPreviewReport(null);
       showToast(res.message, 'success');
       loadData();
     } catch (err) {
@@ -195,6 +203,7 @@ export default function SmartphoneAdmin() {
             className="btn btn-secondary"
             onClick={() => {
               setImportReport(null);
+              setPreviewReport(null);
               setCsvFile(null);
               setImportOpen(true);
             }}
@@ -455,7 +464,7 @@ export default function SmartphoneAdmin() {
         <div className="modal-overlay" onClick={() => setImportOpen(false)}>
           <div className="modal-box modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Import Massal Smartphone via CSV</h3>
+              <h3>Import Massal Smartphone via CSV/Excel</h3>
               <button className="btn btn-xs btn-secondary" onClick={() => setImportOpen(false)}>
                 <X size={15} />
               </button>
@@ -464,7 +473,7 @@ export default function SmartphoneAdmin() {
               <div className="modal-body">
                 <div className="alert alert-info">
                   <div>
-                    Gunakan file <code>.csv</code> dengan header wajib:{' '}
+                    Gunakan file <code>.csv</code> atau <code>.xlsx</code> dengan header wajib:{' '}
                     <code>kode,merek,model,chipset,tahun_rilis</code> serta opsional kode kriteria (
                     <code>{kriteria.map((k) => k.kode).join(',')}</code>). Baris duplikat atau tidak
                     valid akan otomatis dilewati dan dilaporkan.
@@ -482,15 +491,36 @@ export default function SmartphoneAdmin() {
                 </div>
 
                 <div className="form-group">
-                  <label>Pilih File CSV</label>
+                  <label>Pilih File CSV atau Excel</label>
                   <input
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="form-control"
-                    onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+                    onChange={(e) => {
+                      setCsvFile(e.target.files?.[0] || null);
+                      setPreviewReport(null);
+                    }}
                     required
                   />
                 </div>
+
+                {previewReport && (
+                  <div style={{ marginTop: 16 }}>
+                    <div className="alert alert-info">
+                      Pratinjau {previewReport.rows?.length || 0} dari {previewReport.total_baris} baris.
+                      Validasi seluruh isi file dijalankan sebelum penyimpanan.
+                    </div>
+                    {previewReport.validasi?.errors?.length > 0 && <div className="alert alert-danger"><strong>Kesalahan validasi:</strong><ul>{previewReport.validasi.errors.map((item, i) => <li key={i}>Baris {item.baris}: {item.kode ? `${item.kode} — ` : ''}{item.alasan}</li>)}</ul></div>}
+                    <div className="table-wrap" style={{ maxHeight: 240, overflow: 'auto' }}>
+                      <table className="data-table">
+                        <thead><tr>{previewReport.headers?.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+                        <tbody>{previewReport.rows?.map((row, ri) => (
+                          <tr key={ri}>{row.map((cell, ci) => <td key={ci}>{cell}</td>)}</tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {importReport && (
                   <div style={{ marginTop: 16 }}>
@@ -546,8 +576,9 @@ export default function SmartphoneAdmin() {
                 >
                   Tutup
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={importing}>
-                  <Upload size={15} /> {importing ? 'Mengimpor...' : 'Jalankan Import CSV'}
+                <button type="submit" className="btn btn-primary" disabled={importing || Boolean(previewReport?.validasi?.errors?.length)}>
+                  <Upload size={15} />
+                  {importing ? 'Memproses...' : previewReport ? 'Konfirmasi Import' : 'Pratinjau Data'}
                 </button>
               </div>
             </form>

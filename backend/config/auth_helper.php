@@ -28,7 +28,7 @@ function extractBearerToken(): ?string {
  * Validasi pengguna yang sedang login.
  * Mengembalikan array data user atau menghentikan eksekusi dengan HTTP 401/403.
  */
-function getAuthUser(mysqli $conn): array {
+function getAuthUser(PdoCompatConnection $conn): array {
     $token = extractBearerToken();
     if (!$token) {
         sendJson(false, 'Sesi tidak valid. Silakan login kembali.', null, 401);
@@ -58,7 +58,7 @@ function getAuthUser(mysqli $conn): array {
 /**
  * Membatasi akses endpoint khusus untuk peran Admin (HTTP 403 jika bukan Admin).
  */
-function requireAdmin(mysqli $conn): array {
+function requireAdmin(PdoCompatConnection $conn): array {
     $user = getAuthUser($conn);
     if ($user['role'] !== 'admin') {
         sendJson(false, 'Akses ditolak (403 Forbidden). Halaman/aksi ini khusus untuk Admin.', null, 403);
@@ -69,7 +69,7 @@ function requireAdmin(mysqli $conn): array {
 /**
  * Membatasi akses endpoint khusus untuk peran Pengguna biasa.
  */
-function requirePengguna(mysqli $conn): array {
+function requirePengguna(PdoCompatConnection $conn): array {
     $user = getAuthUser($conn);
     if ($user['role'] !== 'pengguna') {
         sendJson(false, 'Akses ditolak (403 Forbidden). Aksi ini khusus untuk akun Pengguna.', null, 403);

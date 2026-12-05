@@ -27,6 +27,7 @@ export default function TopsisPage() {
 
   const [processing, setProcessing] = useState(false);
   const [result, setResult] = useState(null);
+  const [requestError, setRequestError] = useState('');
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -55,6 +56,21 @@ export default function TopsisPage() {
   const isAhpReady =
     ahpInfo && ahpInfo.status === 'konsisten' && ahpInfo.cr !== null && ahpInfo.cr <= 0.1;
 
+  const filterCriterionId = (kind) => {
+    const criteria = ahpInfo?.kriteria || ahpInfo?.bobot_kriteria || [];
+    const item = criteria.find((criterion) => {
+      const label = `${criterion.nama || ''} ${criterion.satuan || ''}`.toLowerCase();
+      if (kind === 'harga') return label.includes('harga') || label.includes('rupiah');
+      if (kind === 'ram') return label.includes('ram');
+      return label.includes('baterai') || label.includes('mah');
+    });
+    return item?.kriteria_id || item?.id || null;
+  };
+  const criterionValue = (row, kind) => {
+    const id = filterCriterionId(kind);
+    return id ? row?.spesifikasi_ringkas?.[id] : null;
+  };
+
   function handleResetFilter() {
     setMaxHarga('');
     setMinRam('');
@@ -64,6 +80,7 @@ export default function TopsisPage() {
 
   async function handleProses(e) {
     e.preventDefault();
+    setRequestError('');
     if (!isAhpReady) {
       showToast('Bobot AHP Anda belum konsisten. Silakan selesaikan pembobotan AHP terlebih dahulu.', 'error');
       return;
@@ -76,19 +93,25 @@ export default function TopsisPage() {
         min_ram: minRam !== '' ? Number(minRam) : null,
         min_baterai: minBaterai !== '' ? Number(minBaterai) : null,
         merek: merek || null,
+        filter_kriteria_ids: { harga: filterCriterionId('harga'), ram: filterCriterionId('ram'), baterai: filterCriterionId('baterai') },
       };
       const res = await apiFetch('topsis.php', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
       if (!res.success) {
-        showToast(res.message || 'Gagal menjalankan perhitungan TOPSIS.', 'error', 5500);
+        const message = res.message || 'Gagal menjalankan perhitungan TOPSIS.';
+        setRequestError(message);
+        showToast(message, 'error', 5500);
         return;
       }
       setResult(res.data);
+      setRequestError('');
       showToast(res.message, 'success');
     } catch (err) {
-      showToast(err.message, 'error');
+      const message = err?.message || 'Terjadi kesalahan saat menghubungi API TOPSIS.';
+      setRequestError(message);
+      showToast(message, 'error');
     } finally {
       setProcessing(false);
     }
@@ -276,6 +299,19 @@ export default function TopsisPage() {
         </div>
       </form>
 
+      {requestError && (
+        <div className="alert alert-danger" role="alert" aria-live="polite" style={{ marginTop: 16 }}>
+          <AlertTriangle size={20} style={{ flexShrink: 0, marginTop: 2 }} />
+          <div>{requestError}</div>
+        </div>
+      )}
+
+      {result && ranking.length === 0 && (
+        <div className="empty-state" role="status" aria-live="polite">
+          <p>Belum ada hasil rekomendasi. Periksa kembali data alternatif dan filter, lalu jalankan TOPSIS lagi.</p>
+        </div>
+      )}
+
       {/* Hasil Rekomendasi TOPSIS */}
       {result && ranking.length > 0 && (
         <>
@@ -291,7 +327,7 @@ export default function TopsisPage() {
               </div>
               <div style={{ fontSize: 13, marginTop: 2 }}>
                 Chipset: <strong>{ranking[0].chipset}</strong> • Harga:{' '}
-                <strong>{formatRupiah(ranking[0].spesifikasi_ringkas?.C1)}</strong> • Nilai
+                <strong>{formatRupiah(criterionValue(ranking[0], 'harga'))}</strong> • Nilai
                 Preferensi V = <strong>{formatNumber(ranking[0].nilai_v, 6)}</strong>
               </div>
             </div>
@@ -358,7 +394,7 @@ export default function TopsisPage() {
                       <th>Kode</th>
                       <th>Smartphone</th>
                       <th>Chipset</th>
-                      <th className="num">Harga (C1)</th>
+                      <th className="num">Harga</th>
                       <th className="num">RAM</th>
                       <th className="num">Baterai</th>
                       <th className="num">D+</th>
@@ -392,12 +428,12 @@ export default function TopsisPage() {
                           </div>
                         </td>
                         <td>{r.chipset}</td>
-                        <td className="num">{formatRupiah(r.spesifikasi_ringkas?.C1)}</td>
+                        <td className="num">{formatRupiah(criterionValue(r, 'harga'))}</td>
                         <td className="num">
-                          {r.spesifikasi_ringkas?.C2 ? `${r.spesifikasi_ringkas.C2} GB` : '-'}
+                          {criterionValue(r, 'ram') ? `${criterionValue(r, 'ram')} GB` : '-'}
                         </td>
                         <td className="num">
-                          {r.spesifikasi_ringkas?.C3 ? `${r.spesifikasi_ringkas.C3} mAh` : '-'}
+                          {criterionValue(r, 'baterai') ? `${criterionValue(r, 'baterai')} mAh` : '-'}
                         </td>
                         <td className="num">{formatNumber(r.d_plus, 6)}</td>
                         <td className="num">{formatNumber(r.d_minus, 6)}</td>

@@ -18,12 +18,15 @@ if ($method === 'GET') {
     $roleFilter = trim((string)($_GET['role'] ?? ''));
 
     $where = [];
+    $queryParams = [];
     if ($search !== '') {
-        $sEsc = $conn->real_escape_string($search);
-        $where[] = "(u.nama LIKE '%{$sEsc}%' OR u.email LIKE '%{$sEsc}%')";
+        $where[] = '(u.nama LIKE ? OR u.email LIKE ?)';
+        $needle = "%{$search}%";
+        array_push($queryParams, $needle, $needle);
     }
     if ($roleFilter !== '' && in_array($roleFilter, ['admin', 'pengguna'], true)) {
-        $where[] = "u.role = '{$roleFilter}'";
+        $where[] = 'u.role = ?';
+        $queryParams[] = $roleFilter;
     }
 
     $sql = "
@@ -37,7 +40,7 @@ if ($method === 'GET') {
     }
     $sql .= " ORDER BY u.role ASC, u.created_at DESC, u.id ASC";
 
-    $res = $conn->query($sql);
+    $res = $conn->query($sql, $queryParams);
     $list = [];
     while ($row = $res->fetch_assoc()) {
         $list[] = [
@@ -99,8 +102,8 @@ if ($method === 'PUT') {
         if ($passwordBaru === '') {
             $passwordBaru = 'user123';
         }
-        if (strlen($passwordBaru) < 6) {
-            sendJson(false, 'Password baru minimal 6 karakter.', null, 400);
+        if (strlen($passwordBaru) < 8) {
+            sendJson(false, 'Password baru minimal 8 karakter.', null, 400);
         }
 
         $hash = password_hash($passwordBaru, PASSWORD_BCRYPT);

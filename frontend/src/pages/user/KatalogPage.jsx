@@ -10,6 +10,9 @@ export default function KatalogPage() {
   const [search, setSearch] = useState('');
   const [merek, setMerek] = useState('');
   const [maxHarga, setMaxHarga] = useState('');
+  const [sortBy, setSortBy] = useState('kode');
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
   const [loading, setLoading] = useState(true);
   const [selectedHp, setSelectedHp] = useState(null);
   const { showToast } = useToast();
@@ -45,6 +48,23 @@ export default function KatalogPage() {
       clearTimeout(timer);
     };
   }, [search, merek, maxHarga, showToast]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, merek, maxHarga, sortBy]);
+
+  const sortedItems = [...items].sort((a, b) => {
+    if (sortBy === 'harga' || sortBy === 'ram') {
+      const key = sortBy === 'harga' ? 'C1' : 'C2';
+      return Number(a.nilai_by_kode?.[key] || 0) - Number(b.nilai_by_kode?.[key] || 0);
+    }
+    if (sortBy === 'merek') {
+      return `${a.merek} ${a.model}`.localeCompare(`${b.merek} ${b.model}`, 'id');
+    }
+    return a.kode.localeCompare(b.kode, 'id');
+  });
+  const pageCount = Math.max(1, Math.ceil(sortedItems.length / pageSize));
+  const visibleItems = sortedItems.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div>
@@ -88,6 +108,19 @@ export default function KatalogPage() {
 
             <select
               className="form-control"
+              style={{ width: 190 }}
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              aria-label="Urutkan katalog"
+            >
+              <option value="kode">Urutkan: Kode</option>
+              <option value="merek">Urutkan: Merek</option>
+              <option value="harga">Urutkan: Harga terendah</option>
+              <option value="ram">Urutkan: RAM terendah</option>
+            </select>
+
+            <select
+              className="form-control"
               style={{ width: 200 }}
               value={maxHarga}
               onChange={(e) => setMaxHarga(e.target.value)}
@@ -115,7 +148,7 @@ export default function KatalogPage() {
         </div>
       ) : (
         <div className="katalog-grid">
-          {items.map((hp) => (
+          {visibleItems.map((hp) => (
             <div className="hp-card" key={hp.id}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="badge badge-blue">{hp.kode}</span>
@@ -156,6 +189,30 @@ export default function KatalogPage() {
               </button>
             </div>
           ))}
+        </div>
+      )}
+
+      {!loading && sortedItems.length > pageSize && (
+        <div className="page-actions" style={{ justifyContent: 'center', marginTop: 18 }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            disabled={page === 1}
+          >
+            Sebelumnya
+          </button>
+          <span className="badge badge-gray" style={{ alignSelf: 'center' }}>
+            Halaman {page} dari {pageCount}
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setPage((current) => Math.min(pageCount, current + 1))}
+            disabled={page >= pageCount}
+          >
+            Berikutnya
+          </button>
         </div>
       )}
 

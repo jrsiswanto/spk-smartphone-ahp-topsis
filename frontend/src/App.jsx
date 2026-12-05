@@ -3,9 +3,10 @@ import { Navigate, Route, Routes, Link } from 'react-router-dom';
 import { ShieldAlert, FileQuestion, ArrowLeft } from 'lucide-react';
 import { getStoredUser, getToken, setSession, updateStoredUser } from './api';
 import { ToastProvider } from './components/Toast';
+import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
 
-import { LoginPage, RegisterPage, ForgotPasswordPage } from './pages/AuthPages';
+import { LoginPage, RegisterPage, ForgotPasswordPage, VerifyEmailPage } from './pages/AuthPages';
 import ProfilPage from './pages/ProfilPage';
 
 import UserDashboard from './pages/user/UserDashboard';
@@ -70,7 +71,7 @@ function ProtectedRoute({ user, allowedRoles, onLogout, children }) {
   }
   return (
     <Layout user={user} onLogout={onLogout}>
-      {children}
+      <ErrorBoundary>{children}</ErrorBoundary>
     </Layout>
   );
 }
@@ -107,17 +108,18 @@ export default function App() {
         <Route
           path="/login"
           element={
-            user ? <Navigate to={defaultHome} replace /> : <LoginPage onLogin={handleLoginSuccess} />
+            user ? <Navigate to={defaultHome} replace /> : <ErrorBoundary><LoginPage onLogin={handleLoginSuccess} /></ErrorBoundary>
           }
         />
         <Route
           path="/register"
-          element={user ? <Navigate to={defaultHome} replace /> : <RegisterPage />}
+          element={user ? <Navigate to={defaultHome} replace /> : <ErrorBoundary><RegisterPage /></ErrorBoundary>}
         />
         <Route
           path="/forgot-password"
-          element={user ? <Navigate to={defaultHome} replace /> : <ForgotPasswordPage />}
+          element={user ? <Navigate to={defaultHome} replace /> : <ErrorBoundary><ForgotPasswordPage /></ErrorBoundary>}
         />
+        <Route path="/verify-email" element={<ErrorBoundary><VerifyEmailPage /></ErrorBoundary>} />
 
         {/* Rute Pengguna */}
         <Route

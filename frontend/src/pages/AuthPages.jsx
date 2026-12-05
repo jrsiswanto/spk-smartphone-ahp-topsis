@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Smartphone, LogIn, UserPlus, KeyRound } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useToast } from '../components/Toast';
@@ -131,8 +131,8 @@ export function RegisterPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (password.length < 6) {
-      setError('Password minimal terdiri dari 6 karakter.');
+    if (password.length < 8) {
+      setError('Password minimal terdiri dari 8 karakter.');
       return;
     }
     if (password !== konfirmasi) {
@@ -206,9 +206,10 @@ export function RegisterPage() {
             <input
               type="password"
               className="form-control"
-              placeholder="Minimal 6 karakter"
+              placeholder="Minimal 8 karakter"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              minLength={8}
               required
             />
           </div>
@@ -221,6 +222,7 @@ export function RegisterPage() {
               placeholder="Ulangi password"
               value={konfirmasi}
               onChange={(e) => setKonfirmasi(e.target.value)}
+              minLength={8}
               required
             />
           </div>
@@ -239,10 +241,29 @@ export function RegisterPage() {
   );
 }
 
+export function VerifyEmailPage() {
+  const [message, setMessage] = useState('Memverifikasi tautan akun...');
+  const [ok, setOk] = useState(false);
+  const [params] = useSearchParams();
+  useEffect(() => {
+    let active = true;
+    const token = params.get('token');
+    if (!token) { setMessage('Tautan aktivasi tidak memiliki token.'); return () => { active = false; }; }
+    apiFetch(`auth.php?action=activate&token=${encodeURIComponent(token)}`)
+      .then((res) => { if (active) { setOk(Boolean(res.success)); setMessage(res.message || 'Aktivasi selesai.'); } })
+      .catch((err) => { if (active) setMessage(err.message); });
+    return () => { active = false; };
+  }, [params]);
+  return <div className="auth-wrapper"><div className="auth-card"><h2>{ok ? 'Email Terverifikasi' : 'Verifikasi Email'}</h2><p className={ok ? 'alert alert-success' : 'alert alert-info'}>{message}</p><Link className="btn btn-primary" to="/login">Ke halaman login</Link></div></div>;
+}
+
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [passwordBaru, setPasswordBaru] = useState('');
   const [konfirmasi, setKonfirmasi] = useState('');
+  const [requestSent, setRequestSent] = useState(false);
+  const [searchParams] = useSearchParams();
+  const resetToken = searchParams.get('token') || '';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
@@ -251,26 +272,31 @@ export function ForgotPasswordPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (passwordBaru.length < 6) {
-      setError('Password baru minimal 6 karakter.');
-      return;
-    }
-    if (passwordBaru !== konfirmasi) {
-      setError('Konfirmasi password baru tidak cocok.');
-      return;
+    if (resetToken) {
+      if (passwordBaru.length < 8) {
+        setError('Password baru minimal 8 karakter.');
+        return;
+      }
+      if (passwordBaru !== konfirmasi) {
+        setError('Konfirmasi password baru tidak cocok.');
+        return;
+      }
     }
     setLoading(true);
     try {
-      const res = await apiFetch('auth.php?action=forgot', {
+      const res = await apiFetch(resetToken ? 'auth.php?action=reset' : 'auth.php?action=forgot', {
         method: 'POST',
-        body: JSON.stringify({ email, password_baru: passwordBaru }),
+        body: JSON.stringify(
+          resetToken ? { token: resetToken, password_baru: passwordBaru } : { email }
+        ),
       });
       if (!res.success) {
         setError(res.message || 'Gagal memperbarui password.');
         return;
       }
       showToast(res.message, 'success');
-      navigate('/login');
+      if (resetToken) navigate('/login');
+      else setRequestSent(true);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -291,53 +317,75 @@ export function ForgotPasswordPage() {
           </div>
         </div>
 
-        <h2>Lupa Password</h2>
-        <p className="auth-subtitle">Masukkan email terdaftar Anda untuk mengatur password baru.</p>
+        <h2>{resetToken ? 'Buat Password Baru' : 'Lupa Password'}</h2>
+        <p className="auth-subtitle">
+          {resetToken
+            ? 'Tautan reset terverifikasi. Masukkan password baru minimal 8 karakter.'
+            : 'Masukkan email terdaftar untuk menerima tautan verifikasi reset password.'}
+        </p>
 
         {error && <div className="alert alert-danger">{error}</div>}
 
-        <form onSubmit={handleSubmit}>
-          <div className="form-group">
-            <label>Email Terdaftar</label>
-            <input
-              type="email"
-              className="form-control"
-              placeholder="user@spk.test"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
+        {requestSent ? (
+          <div className="alert alert-success">
+            Jika email terdaftar, tautan reset sudah dikirim. Periksa inbox dan folder spam.
           </div>
+        ) : (
+          <form onSubmit={handleSubmit}>
+            {!resetToken && (
+              <div className="form-group">
+                <label>Email Terdaftar</label>
+                <input
+                  type="email"
+                  className="form-control"
+                  placeholder="nama@email.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+            )}
 
-          <div className="form-group">
-            <label>Password Baru</label>
-            <input
-              type="password"
-              className="form-control"
-              placeholder="Minimal 6 karakter"
-              value={passwordBaru}
-              onChange={(e) => setPasswordBaru(e.target.value)}
-              required
-            />
-          </div>
+            {resetToken && (
+              <>
+                <div className="form-group">
+                  <label>Password Baru</label>
+                  <input
+                    type="password"
+                    className="form-control"
+                    placeholder="Minimal 8 karakter"
+                    value={passwordBaru}
+                    onChange={(e) => setPasswordBaru(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                </div>
 
-          <div className="form-group">
-            <label>Konfirmasi Password Baru</label>
-            <input
-              type="password"
-              className="form-control"
-              placeholder="Ulangi password baru"
-              value={konfirmasi}
-              onChange={(e) => setKonfirmasi(e.target.value)}
-              required
-            />
-          </div>
+                <div className="form-group">
+                  <label>Konfirmasi Password Baru</label>
+                  <input
+                    type="password"
+                    className="form-control"
+                    placeholder="Ulangi password baru"
+                    value={konfirmasi}
+                    onChange={(e) => setKonfirmasi(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                </div>
+              </>
+            )}
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={loading}>
-            <KeyRound size={16} />
-            {loading ? 'Menyimpan...' : 'Perbarui Password'}
-          </button>
-        </form>
+            <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={loading}>
+              <KeyRound size={16} />
+              {loading
+                ? 'Memproses...'
+                : resetToken
+                ? 'Perbarui Password'
+                : 'Kirim Tautan Reset'}
+            </button>
+          </form>
+        )}
 
         <div className="auth-footer">
           Ingat password Anda? <Link to="/login">Kembali ke Login</Link>

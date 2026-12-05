@@ -13,8 +13,8 @@ export default function ProfilPage({ user, onUpdateUser }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (passwordBaru && passwordBaru.length < 6) {
-      showToast('Password baru minimal 6 karakter.', 'error');
+    if (passwordBaru && passwordBaru.length < 8) {
+      showToast('Password baru minimal 8 karakter.', 'error');
       return;
     }
     if (passwordBaru && passwordBaru !== konfirmasi) {
@@ -99,8 +99,9 @@ export default function ProfilPage({ user, onUpdateUser }) {
                 placeholder="Kosongkan jika tidak ingin mengganti password"
                 value={passwordBaru}
                 onChange={(e) => setPasswordBaru(e.target.value)}
+                minLength={8}
               />
-              <span className="form-hint">Minimal 6 karakter jika ingin mengubah password.</span>
+              <span className="form-hint">Minimal 8 karakter jika ingin mengubah password.</span>
             </div>
 
             <div className="form-group">
@@ -111,6 +112,7 @@ export default function ProfilPage({ user, onUpdateUser }) {
                 placeholder="Ulangi password baru"
                 value={konfirmasi}
                 onChange={(e) => setKonfirmasi(e.target.value)}
+                minLength={8}
               />
             </div>
 

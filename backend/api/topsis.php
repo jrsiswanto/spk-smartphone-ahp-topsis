@@ -175,6 +175,33 @@ if ($method === 'POST') {
     if (count($kriteriaList) === 0) {
         sendJson(false, 'Tidak ada kriteria aktif yang tersedia.', null, 422);
     }
+    $filterCriterionIds = ['harga'=>null,'ram'=>null,'baterai'=>null];
+    foreach ($kriteriaList as $criterion) {
+        $name = mb_strtolower($criterion['nama'] . ' ' . $criterion['satuan']);
+        if ($filterCriterionIds['harga'] === null && (str_contains($name, 'harga') || str_contains($name, 'rupiah'))) $filterCriterionIds['harga'] = (int)$criterion['id'];
+        if ($filterCriterionIds['ram'] === null && str_contains($name, 'ram')) $filterCriterionIds['ram'] = (int)$criterion['id'];
+        if ($filterCriterionIds['baterai'] === null && (str_contains($name, 'baterai') || str_contains($name, 'mah'))) $filterCriterionIds['baterai'] = (int)$criterion['id'];
+    }
+    $requestedFilterIds = $body['filter_kriteria_ids'] ?? [];
+    if (is_array($requestedFilterIds)) {
+        foreach ($filterCriterionIds as $filterName => $detectedId) {
+            $requestedId = (int)($requestedFilterIds[$filterName] ?? 0);
+            if ($requestedId > 0) {
+                $found = false;
+                foreach ($kriteriaList as $criterion) {
+                    if ((int)$criterion['id'] !== $requestedId) continue;
+                    $label = strtolower($criterion['nama'] . ' ' . $criterion['satuan']);
+                    $matches = $filterName === 'harga'
+                        ? (str_contains($label, 'harga') || str_contains($label, 'rupiah'))
+                        : ($filterName === 'ram' ? str_contains($label, 'ram') : (str_contains($label, 'baterai') || str_contains($label, 'mah')));
+                    if (!$matches) sendJson(false, "ID kriteria untuk filter {$filterName} tidak sesuai dengan jenis spesifikasi.", null, 422);
+                    $found = true;
+                }
+                if (!$found) sendJson(false, 'ID kriteria filter tidak aktif atau tidak valid.', null, 422);
+                $filterCriterionIds[$filterName] = $requestedId;
+            }
+        }
+    }
 
     // 2. Wajib memiliki bobot AHP berstatus KONSISTEN (CR <= 0.1) untuk semua kriteria aktif
     $stmtB = $conn->prepare("
@@ -234,13 +261,14 @@ if ($method === 'POST') {
 
     // 4. Ambil seluruh smartphone aktif beserta matriks nilainya
     $sqlAlt = "SELECT id, kode, merek, model, chipset, tahun_rilis FROM alternatif WHERE status_aktif = 1";
+    $altParams = [];
     if ($merek !== '') {
-        $mEsc = $conn->real_escape_string($merek);
-        $sqlAlt .= " AND LOWER(merek) = LOWER('{$mEsc}')";
+        $sqlAlt .= ' AND LOWER(merek) = LOWER(?)';
+        $altParams[] = $merek;
     }
     $sqlAlt .= " ORDER BY kode ASC, id ASC";
 
-    $resAlt = $conn->query($sqlAlt);
+    $resAlt = $conn->query($sqlAlt, $altParams);
     $candidates = [];
     $ids = [];
     while ($ra = $resAlt->fetch_assoc()) {
@@ -248,7 +276,7 @@ if ($method === 'POST') {
         $ra['id'] = $aid;
         $ra['tahun_rilis'] = (int)$ra['tahun_rilis'];
         $ra['nilai'] = [];
-        $ra['nilai_by_kode'] = [];
+        $ra['nilai_by_id'] = [];
         $candidates[$aid] = $ra;
         $ids[] = $aid;
     }
@@ -256,7 +284,7 @@ if ($method === 'POST') {
     if (count($ids) > 0) {
         $idList = implode(',', $ids);
         $resP = $conn->query("
-            SELECT pn.alternatif_id, pn.kriteria_id, k.kode, pn.nilai
+            SELECT pn.alternatif_id, pn.kriteria_id, pn.nilai
             FROM penilaian pn
             JOIN kriteria k ON k.id = pn.kriteria_id
             WHERE pn.alternatif_id IN ({$idList})
@@ -266,9 +294,46 @@ if ($method === 'POST') {
             $kid = (int)$rp['kriteria_id'];
             if (isset($candidates[$aid])) {
                 $candidates[$aid]['nilai'][$kid] = (float)$rp['nilai'];
-                $candidates[$aid]['nilai_by_kode'][$rp['kode']] = (float)$rp['nilai'];
+                $candidates[$aid]['nilai_by_id'][$kid] = (float)$rp['nilai'];
             }
         }
+    }
+
+    // Beri diagnosis spesifik bila suatu kriteria aktif belum memiliki nilai
+    // alternatif sama sekali. TOPSIS tidak dapat menghitung matriks keputusan
+    // lengkap dalam kondisi ini, sehingga jangan membalas dengan error filter
+    // kosong yang menyesatkan.
+    $criteriaWithoutValues = [];
+    $resMissingCriteria = $conn->query("
+        SELECT k.id, k.kode, k.nama
+        FROM kriteria k
+        WHERE k.status_aktif = 1
+          AND NOT EXISTS (
+              SELECT 1
+              FROM penilaian pn
+              JOIN alternatif a ON a.id = pn.alternatif_id AND a.status_aktif = 1
+              WHERE pn.kriteria_id = k.id
+          )
+        ORDER BY k.id ASC
+    ");
+    while ($missingCriterion = $resMissingCriteria->fetch_assoc()) {
+        $criteriaWithoutValues[] = [
+            'id' => (int)$missingCriterion['id'],
+            'kode' => $missingCriterion['kode'],
+            'nama' => $missingCriterion['nama'],
+        ];
+    }
+    if (count($criteriaWithoutValues) > 0) {
+        $labels = array_map(
+            static fn(array $criterion): string => $criterion['kode'] . ' ' . $criterion['nama'],
+            $criteriaWithoutValues
+        );
+        sendJson(
+            false,
+            'TOPSIS belum dapat dihitung karena belum ada nilai smartphone untuk kriteria aktif: ' . implode(', ', $labels) . '. Minta Admin melengkapi Nilai Alternatif untuk kriteria tersebut.',
+            ['alasan' => 'nilai_kriteria_kosong', 'kriteria' => $criteriaWithoutValues],
+            422
+        );
     }
 
     // Terapkan filter spesifikasi & kelengkapan nilai kriteria aktif
@@ -284,13 +349,13 @@ if ($method === 'POST') {
         }
         if (!$complete) continue;
 
-        $harga = $cand['nilai_by_kode']['C1'] ?? null;
-        $ram = $cand['nilai_by_kode']['C2'] ?? null;
-        $baterai = $cand['nilai_by_kode']['C3'] ?? null;
+        $harga = $filterCriterionIds['harga'] ? ($cand['nilai_by_id'][$filterCriterionIds['harga']] ?? null) : null;
+        $ram = $filterCriterionIds['ram'] ? ($cand['nilai_by_id'][$filterCriterionIds['ram']] ?? null) : null;
+        $baterai = $filterCriterionIds['baterai'] ? ($cand['nilai_by_id'][$filterCriterionIds['baterai']] ?? null) : null;
 
-        if ($maxHarga !== null && ($harga === null || $harga > $maxHarga)) continue;
-        if ($minRam !== null && ($ram === null || $ram < $minRam)) continue;
-        if ($minBaterai !== null && ($baterai === null || $baterai < $minBaterai)) continue;
+        if ($maxHarga !== null && (!$filterCriterionIds['harga'] || $harga === null || $harga > $maxHarga)) continue;
+        if ($minRam !== null && (!$filterCriterionIds['ram'] || $ram === null || $ram < $minRam)) continue;
+        if ($minBaterai !== null && (!$filterCriterionIds['baterai'] || $baterai === null || $baterai < $minBaterai)) continue;
 
         $filtered[] = $cand;
     }
@@ -362,7 +427,7 @@ if ($method === 'POST') {
     // Lampirkan nilai harga, RAM, baterai ke item ranking untuk kemudahan tampilan di UI
     $metaLookup = [];
     foreach ($filtered as $f) {
-        $metaLookup[$f['id']] = $f['nilai_by_kode'];
+        $metaLookup[$f['id']] = $f['nilai_by_id'];
     }
     foreach ($hasilTopsis['ranking'] as &$rankItem) {
         $rankItem['spesifikasi_ringkas'] = $metaLookup[$rankItem['alternatif_id']] ?? [];

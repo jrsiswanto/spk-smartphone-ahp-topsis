@@ -164,25 +164,35 @@ if ($method === 'GET') {
 
     // Daftar riwayat
     $where = [];
+    $queryParams = [];
     if ($user['role'] !== 'admin') {
-        $where[] = "p.user_id = " . (int)$user['id'];
+        $where[] = 'p.user_id = ?';
+        $queryParams[] = (int)$user['id'];
     } elseif (!empty($_GET['user_id']) && (int)$_GET['user_id'] > 0) {
-        $where[] = "p.user_id = " . (int)$_GET['user_id'];
+        $where[] = 'p.user_id = ?';
+        $queryParams[] = (int)$_GET['user_id'];
     }
 
     $search = trim((string)($_GET['search'] ?? ''));
     if ($search !== '') {
-        $sEsc = $conn->real_escape_string($search);
-        $where[] = "(u.nama LIKE '%{$sEsc}%' OR u.email LIKE '%{$sEsc}%' OR a.model LIKE '%{$sEsc}%' OR a.merek LIKE '%{$sEsc}%' OR a.kode LIKE '%{$sEsc}%')";
+        $where[] = '(u.nama LIKE ? OR u.email LIKE ? OR a.model LIKE ? OR a.merek LIKE ? OR a.kode LIKE ?)';
+        $needle = "%{$search}%";
+        array_push($queryParams, $needle, $needle, $needle, $needle, $needle);
     }
 
     if (!empty($_GET['tanggal_dari'])) {
-        $dFrom = $conn->real_escape_string($_GET['tanggal_dari']);
-        $where[] = "DATE(p.tanggal) >= '{$dFrom}'";
+        $dFrom = trim((string)$_GET['tanggal_dari']);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dFrom)) {
+            $where[] = 'DATE(p.tanggal) >= ?';
+            $queryParams[] = $dFrom;
+        }
     }
     if (!empty($_GET['tanggal_sampai'])) {
-        $dTo = $conn->real_escape_string($_GET['tanggal_sampai']);
-        $where[] = "DATE(p.tanggal) <= '{$dTo}'";
+        $dTo = trim((string)$_GET['tanggal_sampai']);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dTo)) {
+            $where[] = 'DATE(p.tanggal) <= ?';
+            $queryParams[] = $dTo;
+        }
     }
 
     $sql = "
@@ -199,7 +209,7 @@ if ($method === 'GET') {
     }
     $sql .= " ORDER BY p.tanggal DESC, p.id DESC";
 
-    $res = $conn->query($sql);
+    $res = $conn->query($sql, $queryParams);
     $list = [];
     while ($r = $res->fetch_assoc()) {
         $bobotInfo = $r['bobot_json'] ? json_decode($r['bobot_json'], true) : null;

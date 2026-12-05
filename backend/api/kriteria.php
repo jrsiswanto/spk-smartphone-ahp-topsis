@@ -17,7 +17,7 @@ $method = $_SERVER['REQUEST_METHOD'];
  * Menandai seluruh bobot AHP pengguna sebagai kedaluwarsa setiap kali
  * komposisi kriteria aktif berubah.
  */
-function invalidateAllAhpWeights(mysqli $conn): void {
+function invalidateAllAhpWeights(PdoCompatConnection $conn): void {
     $conn->query("UPDATE ahp_bobot SET status = 'kedaluwarsa'");
 }
 

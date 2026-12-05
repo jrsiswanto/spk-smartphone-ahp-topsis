@@ -4,7 +4,8 @@
  */
 
 export const BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost/spk-smartphone/backend/api';
+  import.meta.env.VITE_API_BASE_URL ||
+  'http://localhost/finprospk/spk-smartphone-ahp-topsis/backend/api';
 
 const TOKEN_KEY = 'spk_api_token';
 const USER_KEY = 'spk_user';
@@ -36,70 +37,66 @@ export function clearSession() {
   localStorage.removeItem(USER_KEY);
 }
 
-/**
- * Wrapper fetch() untuk seluruh endpoint JSON & FormData.
- */
+import axios from 'axios';
+
+const http = axios.create({ baseURL: `${BASE_URL}/`, timeout: 30000 });
+
+/** Wrapper Axios untuk seluruh endpoint JSON & FormData. */
 export async function apiFetch(endpoint, options = {}) {
   const token = getToken();
-  const isFormData = options.body instanceof FormData;
-
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
   const headers = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(!isFormData ? { 'Content-Type': 'application/json' } : {}),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
-
-  let res;
   try {
-    res = await fetch(`${BASE_URL}/${endpoint}`, {
-      ...options,
+    const response = await http.request({
+      url: endpoint,
+      method: options.method || 'GET',
+      data: options.body,
       headers,
+      signal: options.signal,
     });
-  } catch {
-    throw new Error(
-      'Tidak dapat terhubung ke server Backend PHP. Pastikan Apache & MySQL di XAMPP aktif dan folder backend berada di htdocs/spk-smartphone/backend.'
-    );
+    return { status: response.status, ...response.data };
+  } catch (error) {
+    if (error.response?.status === 401 && !endpoint.startsWith('auth.php?action=login')) {
+      clearSession();
+      window.location.href = '/login';
+    }
+    if (!error.response) {
+      throw new Error('Tidak dapat terhubung ke server Backend PHP. Pastikan Apache & MySQL di XAMPP aktif.');
+    }
+    if (error.response.data && typeof error.response.data === 'object') {
+      return { status: error.response.status, ...error.response.data };
+    }
+    throw new Error(`Respons server tidak valid (HTTP ${error.response.status}).`);
   }
-
-  let json = null;
-  try {
-    json = await res.json();
-  } catch {
-    throw new Error(`Respons server tidak valid (HTTP ${res.status}).`);
-  }
-
-  if (res.status === 401 && !endpoint.startsWith('auth.php?action=login')) {
-    clearSession();
-    window.location.href = '/login';
-    throw new Error(json?.message || 'Sesi berakhir. Silakan login kembali.');
-  }
-
-  return { status: res.status, ...json };
 }
 
-/**
- * Mengunduh file CSV (Export Ranking atau Template Import) dengan Bearer Token.
- */
+/** Unduh CSV melalui Axios agar autentikasi tetap memakai konfigurasi terpusat. */
 export async function downloadCsv(endpoint, fallbackFilename = 'export.csv') {
   const token = getToken();
-  const res = await fetch(`${BASE_URL}/${endpoint}`, {
-    method: 'GET',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-
-  if (!res.ok) {
-    let msg = 'Gagal mengunduh file CSV.';
-    try {
-      const err = await res.json();
-      if (err?.message) msg = err.message;
-    } catch {
-      // ignore
+  let response;
+  try {
+    response = await http.get(endpoint, {
+      responseType: 'blob',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch (error) {
+    if (error.response?.status === 401) {
+    clearSession();
+    window.location.href = '/login';
     }
-    throw new Error(msg);
+    const data = error.response?.data;
+    let message = 'Gagal mengunduh file CSV.';
+    if (data instanceof Blob) {
+      try { message = JSON.parse(await data.text()).message || message; } catch { /* ignore */ }
+    }
+    throw new Error(message);
   }
-
-  const blob = await res.blob();
-  const disp = res.headers.get('Content-Disposition') || '';
+  const blob = response.data;
+  const disp = response.headers['content-disposition'] || '';
   const match = disp.match(/filename="?([^"]+)"?/i);
   const filename = match ? match[1] : fallbackFilename;
 

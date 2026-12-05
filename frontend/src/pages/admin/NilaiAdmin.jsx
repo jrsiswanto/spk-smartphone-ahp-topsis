@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, downloadCsv } from '../../api';
 import { useToast } from '../../components/Toast';
+import ModalHapus from '../../components/ModalHapus';
 
 export default function NilaiAdmin() {
   const [kriteria, setKriteria] = useState([]);
@@ -24,10 +25,13 @@ export default function NilaiAdmin() {
   const [edited, setEdited] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [savingAll, setSavingAll] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deletingValue, setDeletingValue] = useState(false);
 
   // Import CSV Modal
   const [importOpen, setImportOpen] = useState(false);
   const [csvFile, setCsvFile] = useState(null);
+  const [previewReport, setPreviewReport] = useState(null);
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState(null);
 
@@ -124,6 +128,31 @@ export default function NilaiAdmin() {
     }
   }
 
+  async function deleteValue() {
+    if (!deleteTarget) return;
+    setDeletingValue(true);
+    try {
+      const res = await apiFetch('nilai.php', {
+        method: 'DELETE',
+        body: JSON.stringify({
+          alternatif_id: deleteTarget.alternatif_id,
+          kriteria_id: deleteTarget.kriteria_id,
+        }),
+      });
+      if (!res.success) {
+        showToast(res.message || 'Gagal menghapus nilai.', 'error');
+        return;
+      }
+      showToast(res.message, 'success');
+      setDeleteTarget(null);
+      loadData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setDeletingValue(false);
+    }
+  }
+
   async function handleDownloadTemplate() {
     try {
       await downloadCsv('nilai.php?action=template_csv', 'template_import_nilai.csv');
@@ -136,23 +165,30 @@ export default function NilaiAdmin() {
   async function handleImportCsv(e) {
     e.preventDefault();
     if (!csvFile) {
-      showToast('Pilih file .csv terlebih dahulu.', 'error');
+      showToast('Pilih file CSV atau XLSX terlebih dahulu.', 'error');
       return;
     }
     setImporting(true);
-    setImportReport(null);
     try {
       const fd = new FormData();
       fd.append('file', csvFile);
-      const res = await apiFetch('nilai.php?action=import_csv', {
+      const action = previewReport ? 'import_csv' : 'preview_import';
+      const res = await apiFetch(`nilai.php?action=${action}`, {
         method: 'POST',
         body: fd,
       });
       if (!res.success) {
-        showToast(res.message || 'Gagal mengimpor CSV nilai.', 'error');
+        showToast(res.message || 'Gagal memproses file nilai.', 'error');
+        return;
+      }
+      if (action === 'preview_import') {
+        setPreviewReport(res.data);
+        setImportReport(null);
+        showToast(res.data?.validasi?.errors?.length ? `Ditemukan ${res.data.validasi.errors.length} kesalahan; import diblokir.` : 'Pratinjau valid. Periksa sebelum melanjutkan import.', res.data?.validasi?.errors?.length ? 'error' : 'success');
         return;
       }
       setImportReport(res.data);
+      setPreviewReport(null);
       showToast(res.message, 'success');
       loadData();
     } catch (err) {
@@ -180,11 +216,12 @@ export default function NilaiAdmin() {
             className="btn btn-secondary"
             onClick={() => {
               setImportReport(null);
+              setPreviewReport(null);
               setCsvFile(null);
               setImportOpen(true);
             }}
           >
-            <Upload size={15} /> Import CSV Nilai
+            <Upload size={15} /> Import CSV/Excel Nilai
           </button>
           {dirtyCount > 0 && (
             <button
@@ -274,15 +311,34 @@ export default function NilaiAdmin() {
                         </td>
                         {kriteria.map((k) => (
                           <td key={k.id}>
-                            <input
-                              type="number"
-                              step="any"
-                              min="0"
-                              className="form-control form-control-sm"
-                              style={{ minWidth: 105, textAlign: 'right' }}
-                              value={r.nilai?.[k.id] ?? ''}
-                              onChange={(e) => handleCellChange(r.id, k.id, e.target.value)}
-                            />
+                            <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                className="form-control form-control-sm"
+                                style={{ minWidth: 84, textAlign: 'right' }}
+                                value={r.nilai?.[k.id] ?? ''}
+                                onChange={(e) => handleCellChange(r.id, k.id, e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-secondary"
+                                title={`Hapus nilai ${k.nama} untuk ${r.model}`}
+                                aria-label={`Hapus nilai ${k.nama} untuk ${r.model}`}
+                                disabled={r.nilai?.[k.id] === undefined || r.nilai?.[k.id] === null}
+                                onClick={() =>
+                                  setDeleteTarget({
+                                    alternatif_id: r.id,
+                                    kriteria_id: k.id,
+                                    nama: k.nama,
+                                    model: r.model,
+                                  })
+                                }
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
                           </td>
                         ))}
                         <td className="center">
@@ -303,6 +359,19 @@ export default function NilaiAdmin() {
             </div>
           )}
         </div>
+
+      <ModalHapus
+        open={Boolean(deleteTarget)}
+        title="Hapus Nilai Alternatif"
+        message={
+          deleteTarget
+            ? `Hapus nilai ${deleteTarget.nama} untuk ${deleteTarget.model}? Smartphone tersebut tidak akan masuk perhitungan TOPSIS sampai nilainya diisi kembali.`
+            : ''
+        }
+        onConfirm={deleteValue}
+        onClose={() => setDeleteTarget(null)}
+        loading={deletingValue}
+      />
       </div>
 
       {/* Modal Import CSV Nilai */}
@@ -310,7 +379,7 @@ export default function NilaiAdmin() {
         <div className="modal-overlay" onClick={() => setImportOpen(false)}>
           <div className="modal-box modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Import CSV Matriks Nilai Kriteria</h3>
+              <h3>Import CSV/Excel Matriks Nilai Kriteria</h3>
               <button className="btn btn-xs btn-secondary" onClick={() => setImportOpen(false)}>
                 <X size={15} />
               </button>
@@ -336,15 +405,36 @@ export default function NilaiAdmin() {
                 </div>
 
                 <div className="form-group">
-                  <label>Pilih File CSV</label>
+                  <label>Pilih File CSV atau Excel</label>
                   <input
                     type="file"
-                    accept=".csv,text/csv"
+                    accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     className="form-control"
-                    onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+                    onChange={(e) => {
+                      setCsvFile(e.target.files?.[0] || null);
+                      setPreviewReport(null);
+                    }}
                     required
                   />
                 </div>
+
+                {previewReport && (
+                  <div style={{ marginTop: 16 }}>
+                    <div className="alert alert-info">
+                      Pratinjau {previewReport.rows?.length || 0} dari {previewReport.total_baris} baris.
+                      Validasi seluruh isi file dijalankan sebelum penyimpanan.
+                    </div>
+                    {previewReport.validasi?.errors?.length > 0 && <div className="alert alert-danger"><strong>Kesalahan validasi:</strong><ul>{previewReport.validasi.errors.map((item, i) => <li key={i}>Baris {item.baris}: {item.kode ? `${item.kode} — ` : ''}{item.alasan}</li>)}</ul></div>}
+                    <div className="table-wrap" style={{ maxHeight: 240, overflow: 'auto' }}>
+                      <table className="data-table">
+                        <thead><tr>{previewReport.headers?.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
+                        <tbody>{previewReport.rows?.map((row, ri) => (
+                          <tr key={ri}>{row.map((cell, ci) => <td key={ci}>{cell}</td>)}</tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {importReport && (
                   <div style={{ marginTop: 16 }}>
@@ -400,8 +490,9 @@ export default function NilaiAdmin() {
                 >
                   Tutup
                 </button>
-                <button type="submit" className="btn btn-primary" disabled={importing}>
-                  <Upload size={15} /> {importing ? 'Mengimpor...' : 'Jalankan Import'}
+                <button type="submit" className="btn btn-primary" disabled={importing || Boolean(previewReport?.validasi?.errors?.length)}>
+                  <Upload size={15} />
+                  {importing ? 'Memproses...' : previewReport ? 'Konfirmasi Import' : 'Pratinjau Data'}
                 </button>
               </div>
             </form>

@@ -7,6 +7,8 @@ CREATE DATABASE IF NOT EXISTS db_spk_smartphone CHARACTER SET utf8mb4 COLLATE ut
 USE db_spk_smartphone;
 
 SET FOREIGN_KEY_CHECKS = 0;
+DROP TABLE IF EXISTS password_reset_tokens;
+DROP TABLE IF EXISTS account_verification_tokens;
 DROP TABLE IF EXISTS hasil_ranking;
 DROP TABLE IF EXISTS perhitungan;
 DROP TABLE IF EXISTS ahp_bobot;
@@ -25,9 +27,33 @@ CREATE TABLE users (
     password VARCHAR(255) NOT NULL,
     role ENUM('admin', 'pengguna') NOT NULL DEFAULT 'pengguna',
     status_aktif TINYINT(1) NOT NULL DEFAULT 1,
+    email_verified TINYINT(1) NOT NULL DEFAULT 1,
     api_token VARCHAR(128) NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- 1a. Token verifikasi reset password (hash, masa berlaku, sekali pakai)
+CREATE TABLE password_reset_tokens (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_reset_user_expiry (user_id, expires_at),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE account_verification_tokens (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_verify_user_expiry (user_id, expires_at),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 -- 2. Tabel Kriteria (6 Kriteria Aktif)

@@ -71,7 +71,7 @@ export default function PenggunaAdmin({ currentAdmin }) {
     e.preventDefault();
     if (!resetTarget) return;
     if (newPassword.length < 6) {
-      showToast('Password baru minimal 6 karakter.', 'error');
+      showToast('Password baru minimal 8 karakter.', 'error');
       return;
     }
     setSubmitting(true);
@@ -288,10 +288,10 @@ export default function PenggunaAdmin({ currentAdmin }) {
                     className="form-control"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    minLength={6}
+                    minLength={8}
                     required
                   />
-                  <span className="form-hint">Default cepat: user123 (minimal 6 karakter).</span>
+                  <span className="form-hint">Gunakan password baru minimal 8 karakter.</span>
                 </div>
               </div>
               <div className="modal-footer">

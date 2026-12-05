@@ -15,7 +15,7 @@ $method = $_SERVER['REQUEST_METHOD'];
 /**
  * Ambil seluruh kriteria aktif terurut
  */
-function getKriteriaAktif(mysqli $conn): array {
+function getKriteriaAktif(PdoCompatConnection $conn): array {
     $res = $conn->query("SELECT id, kode, nama, jenis, satuan, keterangan FROM kriteria WHERE status_aktif = 1 ORDER BY id ASC");
     $list = [];
     while ($row = $res->fetch_assoc()) {

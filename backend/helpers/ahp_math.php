@@ -59,6 +59,8 @@ function hitungAHP(array $matriksInput): array {
     // dari elemen segitiga atas: m[j][i] = 1 / m[i][j].
     // -----------------------------------------------------------------
     $matriks = [];
+    $skalaSaaty = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0,
+        1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 6, 1 / 7, 1 / 8, 1 / 9];
     for ($i = 0; $i < $n; $i++) {
         if (!isset($matriksInput[$i]) || !is_array($matriksInput[$i]) || count($matriksInput[$i]) !== $n) {
             throw new InvalidArgumentException("Matriks perbandingan harus berbentuk bujur sangkar {$n} x {$n}.");
@@ -66,8 +68,15 @@ function hitungAHP(array $matriksInput): array {
         $matriks[$i] = [];
         for ($j = 0; $j < $n; $j++) {
             $val = (float)$matriksInput[$i][$j];
-            if ($val <= 0) {
-                throw new InvalidArgumentException("Nilai perbandingan pada baris " . ($i + 1) . " kolom " . ($j + 1) . " harus lebih besar dari 0.");
+            $validSaaty = false;
+            foreach ($skalaSaaty as $allowed) {
+                if (abs($val - $allowed) < 1e-9) {
+                    $validSaaty = true;
+                    break;
+                }
+            }
+            if (!$validSaaty) {
+                throw new InvalidArgumentException("Nilai perbandingan baris " . ($i + 1) . " kolom " . ($j + 1) . " harus mengikuti skala Saaty 1–9 atau kebalikannya.");
             }
             $matriks[$i][$j] = $val;
         }

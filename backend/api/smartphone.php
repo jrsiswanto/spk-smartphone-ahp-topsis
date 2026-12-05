@@ -10,6 +10,8 @@
 require_once __DIR__ . '/../config/cors.php';
 require_once __DIR__ . '/../config/koneksi.php';
 require_once __DIR__ . '/../config/auth_helper.php';
+require_once __DIR__ . '/../helpers/import_file.php';
+require_once __DIR__ . '/../helpers/domain_validation.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
@@ -17,7 +19,7 @@ $action = $_GET['action'] ?? '';
 /**
  * Ambil seluruh kriteria aktif terurut
  */
-function getActiveKriteriaList(mysqli $conn): array {
+function getActiveKriteriaList(PdoCompatConnection $conn): array {
     $res = $conn->query("SELECT id, kode, nama, jenis, satuan FROM kriteria WHERE status_aktif = 1 ORDER BY id ASC");
     $list = [];
     while ($row = $res->fetch_assoc()) {
@@ -113,16 +115,18 @@ if ($method === 'GET') {
     $minBaterai = isset($_GET['min_baterai']) && $_GET['min_baterai'] !== '' ? (float)$_GET['min_baterai'] : null;
 
     $where = [];
+    $queryParams = [];
     if ($aktifOnly) {
         $where[] = "status_aktif = 1";
     }
     if ($merek !== '' && strtolower($merek) !== 'semua') {
-        $merekEsc = $conn->real_escape_string($merek);
-        $where[] = "LOWER(merek) = LOWER('{$merekEsc}')";
+        $where[] = 'LOWER(merek) = LOWER(?)';
+        $queryParams[] = $merek;
     }
     if ($search !== '') {
-        $sEsc = $conn->real_escape_string($search);
-        $where[] = "(kode LIKE '%{$sEsc}%' OR merek LIKE '%{$sEsc}%' OR model LIKE '%{$sEsc}%' OR chipset LIKE '%{$sEsc}%')";
+        $where[] = '(kode LIKE ? OR merek LIKE ? OR model LIKE ? OR chipset LIKE ?)';
+        $needle = "%{$search}%";
+        array_push($queryParams, $needle, $needle, $needle, $needle);
     }
 
     $sql = "SELECT id, kode, merek, model, chipset, tahun_rilis, status_aktif, created_at, updated_at FROM alternatif";
@@ -131,7 +135,7 @@ if ($method === 'GET') {
     }
     $sql .= " ORDER BY kode ASC, id ASC";
 
-    $res = $conn->query($sql);
+    $res = $conn->query($sql, $queryParams);
     $items = [];
     $ids = [];
     while ($row = $res->fetch_assoc()) {
@@ -200,33 +204,27 @@ if ($method === 'GET') {
 // Operasi tulis khusus Admin
 requireAdmin($conn);
 
-if ($method === 'POST' && $action === 'import_csv') {
-    if (!isset($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
-        sendJson(false, 'File CSV wajib diunggah dan tidak boleh rusak.', null, 400);
+if ($method === 'POST' && in_array($action, ['import_csv', 'preview_import'], true)) {
+    try {
+        $extension = validateSpreadsheetUpload($_FILES['file'] ?? []);
+        $parsedFile = readSpreadsheetRows($_FILES['file']['tmp_name'], $extension);
+    } catch (Throwable $e) {
+        sendJson(false, $e->getMessage(), null, 400);
     }
-
-    $tmpPath = $_FILES['file']['tmp_name'];
-    $origName = $_FILES['file']['name'] ?? '';
-    $ext = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-    if ($ext !== 'csv' && $ext !== 'txt') {
-        sendJson(false, 'Format file harus berupa .csv.', null, 400);
+    $allRows = $parsedFile['rows'];
+    if (!$allRows) sendJson(false, 'File kosong.', null, 400);
+    $validation = validateSmartphoneImportRows($conn, $allRows, getActiveKriteriaList($conn));
+    if ($action === 'preview_import') {
+        sendJson(true, count($validation['errors']) ? 'Pratinjau menemukan kesalahan validasi.' : 'Pratinjau smartphone valid.', [
+            'headers' => $allRows[0],
+            'rows' => array_slice(array_slice($allRows, 1), 0, 10),
+            'total_baris' => max(0, count($allRows) - 1),
+            'validasi' => $validation,
+        ]);
     }
-
-    $handle = fopen($tmpPath, 'r');
-    if (!$handle) {
-        sendJson(false, 'Gagal membaca file CSV yang diunggah.', null, 500);
-    }
-
-    // Deteksi delimiter otomatis (, atau ;)
-    $firstLine = fgets($handle);
-    if ($firstLine === false) {
-        fclose($handle);
-        sendJson(false, 'File CSV kosong.', null, 400);
-    }
-    // Hapus UTF-8 BOM jika ada
-    $firstLine = preg_replace('/^\xEF\xBB\xBF/', '', $firstLine);
-    $delimiter = (substr_count($firstLine, ';') > substr_count($firstLine, ',')) ? ';' : ',';
-    rewind($handle);
+    if ($validation['errors']) sendJson(false, 'Import dibatalkan. Perbaiki seluruh kesalahan validasi terlebih dahulu.', ['validasi' => $validation], 422);
+    $delimiter = $parsedFile['delimiter'];
+    $handle = spreadsheetRowsAsStream($allRows, $delimiter);
 
     $rawHeaders = fgetcsv($handle, 0, $delimiter);
     if (!$rawHeaders || count($rawHeaders) < 5) {
@@ -280,6 +278,8 @@ if ($method === 'POST' && $action === 'import_csv') {
     $stmtAlt = $conn->prepare("INSERT INTO alternatif (kode, merek, model, chipset, tahun_rilis, status_aktif) VALUES (?, ?, ?, ?, ?, 1)");
     $stmtNil = $conn->prepare("INSERT INTO penilaian (alternatif_id, kriteria_id, nilai) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE nilai = VALUES(nilai)");
 
+    $conn->begin_transaction();
+    try {
     while (($row = fgetcsv($handle, 0, $delimiter)) !== false) {
         $lineNo++;
         // Lewati baris benar-benar kosong
@@ -342,18 +342,14 @@ if ($method === 'POST' && $action === 'import_csv') {
         }
 
         $stmtAlt->bind_param('ssssi', $kode, $merek, $model, $chipset, $tahun);
-        if (!$stmtAlt->execute()) {
-            $gagal++;
-            $detailGagal[] = ['baris' => $lineNo, 'kode' => $kode, 'alasan' => 'Gagal menyimpan ke database: ' . $stmtAlt->error];
-            continue;
-        }
+        if (!$stmtAlt->execute()) throw new RuntimeException('Gagal menyimpan smartphone pada baris ' . $lineNo . ': ' . $stmtAlt->error);
 
         $newAltId = (int)$stmtAlt->insert_id;
         $existingCodes[$kode] = true;
 
         foreach ($parsedNilai as $kid => $val) {
             $stmtNil->bind_param('iid', $newAltId, $kid, $val);
-            $stmtNil->execute();
+            if (!$stmtNil->execute()) throw new RuntimeException('Gagal menyimpan nilai smartphone pada baris ' . $lineNo . ': ' . $stmtNil->error);
         }
 
         $berhasil++;
@@ -362,6 +358,11 @@ if ($method === 'POST' && $action === 'import_csv') {
     fclose($handle);
     $stmtAlt->close();
     $stmtNil->close();
+    $conn->commit();
+    } catch (Throwable $e) {
+        $conn->rollback();
+        sendJson(false, 'Import dibatalkan dan seluruh perubahan di-rollback: ' . $e->getMessage(), ['berhasil'=>0,'gagal'=>count($validation['records'])], 500);
+    }
 
     sendJson(true, "Import CSV selesai: {$berhasil} baris berhasil disimpan, {$gagal} baris gagal.", [
         'total_baris' => $totalBaris,
@@ -380,6 +381,9 @@ if ($method === 'POST') {
     $tahun = (int)($body['tahun_rilis'] ?? 0);
     $statusAktif = isset($body['status_aktif']) ? ((int)$body['status_aktif'] ? 1 : 0) : 1;
     $nilaiInput = isset($body['nilai']) && is_array($body['nilai']) ? $body['nilai'] : [];
+    try { $nilaiInput = normalizeActiveCriterionValues($conn, $nilaiInput); }
+    catch (InvalidArgumentException $e) { sendJson(false, $e->getMessage(), null, 400); }
+    if ($nilaiInput && $statusAktif !== 1) sendJson(false, 'Nilai hanya dapat ditambah untuk smartphone aktif.', null, 422);
 
     if ($kode === '' || $merek === '' || $model === '' || $chipset === '' || $tahun < 2000 || $tahun > 2100) {
         sendJson(false, 'Kode, merek, model, chipset, dan tahun rilis (2000-2100) wajib diisi dengan benar.', null, 400);
@@ -393,11 +397,11 @@ if ($method === 'POST') {
     }
     $cek->close();
 
+    $conn->begin_transaction();
+    try {
     $stmt = $conn->prepare("INSERT INTO alternatif (kode, merek, model, chipset, tahun_rilis, status_aktif) VALUES (?, ?, ?, ?, ?, ?)");
     $stmt->bind_param('ssssii', $kode, $merek, $model, $chipset, $tahun, $statusAktif);
-    if (!$stmt->execute()) {
-        sendJson(false, 'Gagal menambahkan smartphone: ' . $conn->error, null, 500);
-    }
+    if (!$stmt->execute()) throw new RuntimeException($stmt->error);
     $newId = (int)$stmt->insert_id;
     $stmt->close();
 
@@ -407,13 +411,13 @@ if ($method === 'POST') {
             if ($val === '' || $val === null) continue;
             $kidInt = (int)$kid;
             $valFloat = (float)$val;
-            if ($kidInt > 0 && $valFloat > 0) {
-                $stmtN->bind_param('iid', $newId, $kidInt, $valFloat);
-                $stmtN->execute();
-            }
+            $stmtN->bind_param('iid', $newId, $kidInt, $valFloat);
+            if (!$stmtN->execute()) throw new RuntimeException($stmtN->error);
         }
         $stmtN->close();
     }
+    $conn->commit();
+    } catch (Throwable $e) { $conn->rollback(); sendJson(false, 'Data smartphone tidak disimpan: ' . $e->getMessage(), null, 500); }
 
     sendJson(true, 'Data smartphone berhasil ditambahkan.', ['id' => $newId], 201);
 }
@@ -428,6 +432,9 @@ if ($method === 'PUT') {
     $tahun = (int)($body['tahun_rilis'] ?? 0);
     $statusAktif = isset($body['status_aktif']) ? ((int)$body['status_aktif'] ? 1 : 0) : 1;
     $nilaiInput = isset($body['nilai']) && is_array($body['nilai']) ? $body['nilai'] : [];
+    try { $nilaiInput = normalizeActiveCriterionValues($conn, $nilaiInput); }
+    catch (InvalidArgumentException $e) { sendJson(false, $e->getMessage(), null, 400); }
+    if ($nilaiInput && $statusAktif !== 1) sendJson(false, 'Nilai hanya dapat diubah untuk smartphone aktif.', null, 422);
 
     if ($id <= 0 || $kode === '' || $merek === '' || $model === '' || $chipset === '' || $tahun < 2000 || $tahun > 2100) {
         sendJson(false, 'Data smartphone tidak lengkap atau tidak valid.', null, 400);
@@ -441,11 +448,11 @@ if ($method === 'PUT') {
     }
     $cek->close();
 
+    $conn->begin_transaction();
+    try {
     $stmt = $conn->prepare("UPDATE alternatif SET kode = ?, merek = ?, model = ?, chipset = ?, tahun_rilis = ?, status_aktif = ? WHERE id = ?");
     $stmt->bind_param('ssssiii', $kode, $merek, $model, $chipset, $tahun, $statusAktif, $id);
-    if (!$stmt->execute()) {
-        sendJson(false, 'Gagal memperbarui smartphone: ' . $conn->error, null, 500);
-    }
+    if (!$stmt->execute()) throw new RuntimeException($stmt->error);
     $stmt->close();
 
     if (count($nilaiInput) > 0) {
@@ -454,13 +461,13 @@ if ($method === 'PUT') {
             if ($val === '' || $val === null) continue;
             $kidInt = (int)$kid;
             $valFloat = (float)$val;
-            if ($kidInt > 0 && $valFloat > 0) {
-                $stmtN->bind_param('iid', $id, $kidInt, $valFloat);
-                $stmtN->execute();
-            }
+            $stmtN->bind_param('iid', $id, $kidInt, $valFloat);
+            if (!$stmtN->execute()) throw new RuntimeException($stmtN->error);
         }
         $stmtN->close();
     }
+    $conn->commit();
+    } catch (Throwable $e) { $conn->rollback(); sendJson(false, 'Perubahan smartphone dibatalkan: ' . $e->getMessage(), null, 500); }
 
     sendJson(true, 'Data smartphone berhasil diperbarui.');
 }
