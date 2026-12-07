@@ -11,8 +11,9 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
-import { apiFetch, downloadCsv, formatRupiah } from '../../api';
+import { apiFetch, downloadCsv, formatRupiah, resolveBackendAsset } from '../../api';
 import { useToast } from '../../components/Toast';
+import SmartphoneImage from '../../components/SmartphoneImage';
 import ModalHapus from '../../components/ModalHapus';
 
 const EMPTY_FORM = {
@@ -38,6 +39,9 @@ export default function SmartphoneAdmin() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [imageFile, setImageFile] = useState(null);
+  const [imagePreview, setImagePreview] = useState('');
+  const [removeImage, setRemoveImage] = useState(false);
 
   // Modal Import CSV
   const [importOpen, setImportOpen] = useState(false);
@@ -51,6 +55,16 @@ export default function SmartphoneAdmin() {
   const [deleting, setDeleting] = useState(false);
 
   const { showToast } = useToast();
+
+  useEffect(() => {
+    if (!imageFile) {
+      setImagePreview('');
+      return undefined;
+    }
+    const previewUrl = URL.createObjectURL(imageFile);
+    setImagePreview(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [imageFile]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -86,6 +100,8 @@ export default function SmartphoneAdmin() {
       kode: `A${String(nextNum).padStart(2, '0')}`,
       nilai: {},
     });
+    setImageFile(null);
+    setRemoveImage(false);
     setModalOpen(true);
   }
 
@@ -99,7 +115,10 @@ export default function SmartphoneAdmin() {
       tahun_rilis: hp.tahun_rilis,
       status_aktif: hp.status_aktif,
       nilai: { ...(hp.nilai || {}) },
+      gambar: hp.gambar || null,
     });
+    setImageFile(null);
+    setRemoveImage(false);
     setModalOpen(true);
   }
 
@@ -108,9 +127,17 @@ export default function SmartphoneAdmin() {
     setSaving(true);
     try {
       const isEdit = Boolean(form.id);
-      const res = await apiFetch('smartphone.php', {
-        method: isEdit ? 'PUT' : 'POST',
-        body: JSON.stringify(form),
+      const body = new FormData();
+      Object.entries(form).forEach(([key, value]) => {
+        if (key === 'nilai' || key === 'gambar') return;
+        body.append(key, value ?? '');
+      });
+      body.append('nilai', JSON.stringify(form.nilai || {}));
+      body.append('hapus_gambar', removeImage ? '1' : '0');
+      if (imageFile) body.append('gambar', imageFile);
+      const res = await apiFetch(isEdit ? 'smartphone.php?action=update' : 'smartphone.php', {
+        method: 'POST',
+        body,
       });
       if (!res.success) {
         showToast(res.message || 'Gagal menyimpan smartphone.', 'error');
@@ -270,6 +297,7 @@ export default function SmartphoneAdmin() {
               <table className="data-table">
                 <thead>
                   <tr>
+                    <th className="center">Gambar</th>
                     <th>Kode</th>
                     <th>Merek</th>
                     <th>Model</th>
@@ -283,6 +311,7 @@ export default function SmartphoneAdmin() {
                 <tbody>
                   {items.map((hp) => (
                     <tr key={hp.id}>
+                      <td className="center"><SmartphoneImage brand={hp.merek} model={hp.model} image={hp.gambar} compact /></td>
                       <td>
                         <strong>{hp.kode}</strong>
                       </td>
@@ -398,6 +427,46 @@ export default function SmartphoneAdmin() {
                       onChange={(e) => setForm({ ...form, chipset: e.target.value })}
                       required
                     />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="smartphone-image">Foto Smartphone</label>
+                  <div className="smartphone-image-editor">
+                    {imagePreview || form.gambar ? (
+                      <img
+                        src={imagePreview || resolveBackendAsset(form.gambar)}
+                        alt={`Foto ${form.merek} ${form.model}`}
+                      />
+                    ) : (
+                      <SmartphoneImage brand={form.merek} model={form.model} />
+                    )}
+                    <div className="smartphone-image-controls">
+                      <input
+                        id="smartphone-image"
+                        type="file"
+                        className="form-control"
+                        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                        onChange={(e) => {
+                          setImageFile(e.target.files?.[0] || null);
+                          setRemoveImage(false);
+                        }}
+                      />
+                      <small>JPG, PNG, atau WebP. Ukuran maksimal 5 MB.</small>
+                      {(form.gambar || imageFile) && (
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-danger-outline"
+                          onClick={() => {
+                            setImageFile(null);
+                            setRemoveImage(Boolean(form.id));
+                            setForm((current) => ({ ...current, gambar: null }));
+                          }}
+                        >
+                          Hapus foto
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 

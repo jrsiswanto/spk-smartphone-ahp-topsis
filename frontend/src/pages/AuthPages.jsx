@@ -46,7 +46,7 @@ export function LoginPage({ onLogin }) {
   }
 
   return (
-    <div className="auth-wrapper">
+    <div className="auth-wrapper auth-login-wrapper">
       <div className="auth-card">
         <div className="auth-logo">
           <div className="auth-logo-icon">

@@ -215,6 +215,18 @@ export default function AhpPage() {
         </div>
       </div>
 
+      <div className="alert alert-info ahp-fill-guide">
+        <div>
+          <strong>Panduan mengisi matriks</strong>
+          <ol>
+            <li>Pilih satu kriteria pada kolom <strong>Kriteria</strong> sebagai pembanding (baris).</li>
+            <li>Baca nama kriteria di bagian atas kolom, lalu tentukan mana yang lebih penting untuk memilih smartphone.</li>
+            <li>Pilih skala 1–9 jika kriteria baris lebih penting; pilih 1/2–1/9 jika kriteria kolom lebih penting. Contoh: RAM dibanding harga, bila RAM sedikit lebih penting pilih 3.</li>
+            <li>Nilai kebalikan pada segitiga bawah dan nilai 1 pada diagonal terisi otomatis. Setelah semua pasangan dinilai, hitung dan pastikan CR ≤ 0,10.</li>
+          </ol>
+        </div>
+      </div>
+
       {/* Form Matriks Perbandingan Berpasangan */}
       <form onSubmit={handleSubmit}>
         <div className="card">
@@ -246,7 +258,7 @@ export default function AhpPage() {
                 <tbody>
                   {kriteria.map((ki, i) => (
                     <tr key={ki.id}>
-                      <td style={{ textAlign: 'left', fontWeight: 600 }}>
+                      <td className="ahp-criteria-cell" style={{ textAlign: 'left', fontWeight: 600 }}>
                         {ki.kode} — {ki.nama}{' '}
                         <span
                           className={`badge ${ki.jenis === 'benefit' ? 'badge-green' : 'badge-amber'}`}

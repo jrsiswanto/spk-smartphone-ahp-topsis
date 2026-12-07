@@ -361,6 +361,39 @@ a:hover {
   box-shadow: var(--shadow-sm);
 }
 
+.kpi-card-interactive {
+  position: relative;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.kpi-card-interactive:hover,
+.kpi-card-interactive:focus-visible {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.kpi-card-interactive::after {
+  content: 'Klik untuk penjelasan';
+  position: absolute;
+  left: 20px;
+  bottom: 5px;
+  color: #1d4ed8;
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.kpi-card-interactive:hover::after,
+.kpi-card-interactive:focus-visible::after { opacity: 1; }
+
 .kpi-label {
   font-size: 12.5px;
   font-weight: 500;
@@ -793,6 +826,29 @@ table.data-table tr.row-highlight {
   background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #1d4ed8 100%);
 }
 
+.auth-login-wrapper {
+  background:
+    radial-gradient(ellipse at 15% 15%, rgba(45, 212, 191, 0.28), transparent 35%),
+    radial-gradient(ellipse at 88% 82%, rgba(56, 189, 248, 0.22), transparent 34%),
+    linear-gradient(135deg, #082f49 0%, #0f766e 52%, #164e63 100%);
+}
+
+.ahp-matrix th:first-child,
+.ahp-matrix td:first-child {
+  text-align: left !important;
+}
+
+.ahp-fill-guide {
+  margin: 16px 0;
+}
+
+.ahp-fill-guide ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+.ahp-fill-guide li + li { margin-top: 4px; }
+
 .auth-card {
   width: 100%;
   max-width: 430px;
@@ -914,6 +970,75 @@ table.data-table tr.row-highlight {
 }
 
 /* ---------- Katalog Cards ---------- */
+.smartphone-visual {
+  width: 100%;
+  height: 142px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f8fafc 0%, #eaf1f8 100%);
+}
+
+.smartphone-visual svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.smartphone-visual img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  object-fit: contain;
+}
+
+.smartphone-visual.compact {
+  width: 64px;
+  height: 52px;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+.smartphone-visual.compact img { padding: 2px; }
+
+.smartphone-image-editor {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.smartphone-image-editor > img,
+.smartphone-image-editor > .smartphone-visual {
+  width: 190px;
+  height: 150px;
+  flex: 0 0 190px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.smartphone-image-editor > img { padding: 8px; }
+
+.smartphone-image-controls {
+  display: flex;
+  flex: 1 1 260px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.smartphone-image-controls small { color: var(--text-muted); }
+
 .katalog-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));

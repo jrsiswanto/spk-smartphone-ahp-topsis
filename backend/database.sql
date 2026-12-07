@@ -76,6 +76,7 @@ CREATE TABLE alternatif (
     merek VARCHAR(50) NOT NULL,
     model VARCHAR(100) NOT NULL,
     chipset VARCHAR(100) NOT NULL,
+    gambar VARCHAR(255) NULL,
     tahun_rilis INT NOT NULL,
     status_aktif TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

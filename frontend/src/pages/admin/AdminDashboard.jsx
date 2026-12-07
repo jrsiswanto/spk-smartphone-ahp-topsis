@@ -8,7 +8,7 @@ import {
   BarChart3,
   Activity,
   ArrowRight,
-  Table2,
+  X,
 } from 'lucide-react';
 import { apiFetch, formatNumber, formatTanggal } from '../../api';
 import { useToast } from '../../components/Toast';
@@ -16,6 +16,7 @@ import { useToast } from '../../components/Toast';
 export default function AdminDashboard() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeInfo, setActiveInfo] = useState(null);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -61,18 +62,10 @@ export default function AdminDashboard() {
           <h2>Dashboard Administrator</h2>
           <p>Ringkasan data master smartphone, kriteria, akun pengguna, dan aktivitas perhitungan SPK.</p>
         </div>
-        <div className="page-actions">
-          <Link to="/admin/smartphone" className="btn btn-secondary">
-            <Smartphone size={15} /> Kelola Smartphone
-          </Link>
-          <Link to="/admin/nilai" className="btn btn-primary">
-            <Table2 size={15} /> Matriks Nilai
-          </Link>
-        </div>
       </div>
 
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Smartphone Aktif', text: 'Jumlah smartphone yang aktif dan dapat dipilih sebagai alternatif dalam proses rekomendasi. Total tercatat juga mencakup data yang dinonaktifkan.' })}>
           <div>
             <div className="kpi-label">Smartphone Aktif</div>
             <div className="kpi-value">{kpi.total_smartphone_aktif ?? 0}</div>
@@ -81,9 +74,9 @@ export default function AdminDashboard() {
           <div className="kpi-icon blue">
             <Smartphone size={20} />
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Kriteria Aktif', text: 'Kriteria yang dipakai untuk membandingkan alternatif smartphone. Kelengkapan nilai menunjukkan persentase data spesifikasi yang sudah terisi untuk perhitungan.' })}>
           <div>
             <div className="kpi-label">Kriteria Aktif</div>
             <div className="kpi-value">{kpi.total_kriteria_aktif ?? 0}</div>
@@ -94,9 +87,9 @@ export default function AdminDashboard() {
           <div className="kpi-icon green">
             <SlidersHorizontal size={20} />
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Pengguna Terdaftar', text: 'Jumlah akun dengan peran pengguna yang terdaftar. Angka aktif menunjukkan akun yang dapat masuk dan menggunakan sistem.' })}>
           <div>
             <div className="kpi-label">Pengguna Terdaftar</div>
             <div className="kpi-value">{kpi.total_pengguna ?? 0}</div>
@@ -105,9 +98,9 @@ export default function AdminDashboard() {
           <div className="kpi-icon amber">
             <Users size={20} />
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Total Perhitungan TOPSIS', text: 'Jumlah seluruh perhitungan rekomendasi yang sudah dijalankan dan tersimpan oleh semua pengguna.' })}>
           <div>
             <div className="kpi-label">Total Perhitungan TOPSIS</div>
             <div className="kpi-value">{kpi.total_perhitungan ?? 0}</div>
@@ -116,8 +109,18 @@ export default function AdminDashboard() {
           <div className="kpi-icon blue">
             <History size={20} />
           </div>
-        </div>
+        </button>
       </div>
+
+      {activeInfo && (
+        <div className="modal-overlay" onClick={() => setActiveInfo(null)}>
+          <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="admin-kpi-title" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h3 id="admin-kpi-title">{activeInfo.title}</h3><button type="button" className="btn btn-xs btn-secondary" aria-label="Tutup" onClick={() => setActiveInfo(null)}><X size={15} /></button></div>
+            <div className="modal-body"><p>{activeInfo.text}</p></div>
+            <div className="modal-footer"><button type="button" className="btn btn-primary" onClick={() => setActiveInfo(null)}>Mengerti</button></div>
+          </div>
+        </div>
+      )}
 
       <div className="grid-2">
         {/* Grafik Jumlah HP per Merek */}

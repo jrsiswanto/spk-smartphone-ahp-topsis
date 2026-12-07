@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Award,
+  X,
 } from 'lucide-react';
 import { apiFetch, formatNumber, formatRupiah, formatTanggal } from '../../api';
 import { useToast } from '../../components/Toast';
@@ -17,6 +18,7 @@ import { useToast } from '../../components/Toast';
 export default function UserDashboard({ user }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [activeInfo, setActiveInfo] = useState(null);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -70,14 +72,6 @@ export default function UserDashboard({ user }) {
           <h2>Halo, {user?.nama}</h2>
           <p>Ringkasan pembobotan AHP dan hasil rekomendasi smartphone TOPSIS Anda.</p>
         </div>
-        <div className="page-actions">
-          <Link to="/ahp" className="btn btn-secondary">
-            <Scale size={16} /> Atur Bobot AHP
-          </Link>
-          <Link to="/rekomendasi" className="btn btn-primary">
-            <Sparkles size={16} /> Cari Rekomendasi
-          </Link>
-        </div>
       </div>
 
       {kpi.ahp_status !== 'konsisten' && (
@@ -100,7 +94,7 @@ export default function UserDashboard({ user }) {
       )}
 
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Status Bobot AHP', text: 'Status menunjukkan apakah perbandingan kriteria Anda sudah menghasilkan bobot yang konsisten. Nilai CR harus tidak lebih dari 0,10 agar dapat digunakan dalam rekomendasi.' })}>
           <div>
             <div className="kpi-label">Status Bobot AHP</div>
             <div style={{ marginTop: 8 }}>
@@ -115,9 +109,9 @@ export default function UserDashboard({ user }) {
           <div className={`kpi-icon ${kpi.ahp_status === 'konsisten' ? 'green' : 'amber'}`}>
             {kpi.ahp_status === 'konsisten' ? <CheckCircle2 size={20} /> : <Scale size={20} />}
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Smartphone Tersedia', text: 'Jumlah alternatif smartphone aktif yang memiliki data di katalog dan dapat dipertimbangkan dalam perhitungan rekomendasi.' })}>
           <div>
             <div className="kpi-label">Smartphone Tersedia</div>
             <div className="kpi-value">{kpi.total_smartphone_aktif ?? 0}</div>
@@ -126,9 +120,9 @@ export default function UserDashboard({ user }) {
           <div className="kpi-icon blue">
             <Smartphone size={20} />
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Kriteria Aktif', text: 'Jumlah kriteria yang digunakan untuk membandingkan smartphone, seperti harga, RAM, baterai, kamera, performa, dan berat.' })}>
           <div>
             <div className="kpi-label">Kriteria Aktif</div>
             <div className="kpi-value">{kpi.total_kriteria_aktif ?? 0}</div>
@@ -137,9 +131,9 @@ export default function UserDashboard({ user }) {
           <div className="kpi-icon blue">
             <SlidersHorizontal size={20} />
           </div>
-        </div>
+        </button>
 
-        <div className="kpi-card">
+        <button type="button" className="kpi-card kpi-card-interactive" onClick={() => setActiveInfo({ title: 'Total Riwayat Saya', text: 'Jumlah perhitungan rekomendasi TOPSIS yang pernah Anda jalankan dan tersimpan di akun ini.' })}>
           <div>
             <div className="kpi-label">Total Riwayat Saya</div>
             <div className="kpi-value">{kpi.total_riwayat ?? 0}</div>
@@ -148,7 +142,7 @@ export default function UserDashboard({ user }) {
           <div className="kpi-icon green">
             <History size={20} />
           </div>
-        </div>
+        </button>
       </div>
 
       <div className="grid-2">
@@ -255,6 +249,15 @@ export default function UserDashboard({ user }) {
           </div>
         </div>
       </div>
+      {activeInfo && (
+        <div className="modal-overlay" onClick={() => setActiveInfo(null)}>
+          <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="user-kpi-title" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h3 id="user-kpi-title">{activeInfo.title}</h3><button type="button" className="btn btn-xs btn-secondary" aria-label="Tutup" onClick={() => setActiveInfo(null)}><X size={15} /></button></div>
+            <div className="modal-body"><p>{activeInfo.text}</p></div>
+            <div className="modal-footer"><button type="button" className="btn btn-primary" onClick={() => setActiveInfo(null)}>Mengerti</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -29,6 +29,48 @@ function getActiveKriteriaList(PdoCompatConnection $conn): array {
     return $list;
 }
 
+function saveSmartphoneImage(array $file): string {
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new RuntimeException('Foto gagal diunggah. Coba pilih file kembali.');
+    }
+    if (($file['size'] ?? 0) > 5 * 1024 * 1024) {
+        throw new RuntimeException('Ukuran foto maksimal 5 MB.');
+    }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($file['tmp_name'] ?? '');
+    $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    if (!isset($extensions[$mime]) || @getimagesize($file['tmp_name']) === false) {
+        throw new RuntimeException('Format foto harus JPG, PNG, atau WebP yang valid.');
+    }
+
+    $directory = __DIR__ . '/../uploads/smartphones';
+    if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) {
+        throw new RuntimeException('Folder penyimpanan foto tidak dapat dibuat.');
+    }
+    $filename = bin2hex(random_bytes(16)) . '.' . $extensions[$mime];
+    if (!move_uploaded_file($file['tmp_name'], $directory . '/' . $filename)) {
+        throw new RuntimeException('Foto gagal disimpan di server.');
+    }
+    return 'uploads/smartphones/' . $filename;
+}
+
+function deleteSmartphoneImage(?string $path): void {
+    if (!$path || !preg_match('~^uploads/smartphones/[a-f0-9]{32}\\.(jpg|png|webp)$~', $path)) return;
+    $absolutePath = __DIR__ . '/../' . $path;
+    if (is_file($absolutePath)) @unlink($absolutePath);
+}
+
+function smartphoneRequestBody(): array {
+    if (str_contains(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'multipart/form-data')) {
+        $body = $_POST;
+        if (isset($body['nilai']) && is_string($body['nilai'])) {
+            $body['nilai'] = json_decode($body['nilai'], true) ?? [];
+        }
+        return $body;
+    }
+    return getJsonBody();
+}
+
 if ($method === 'GET' && $action === 'template_csv') {
     requireAdmin($conn);
     $kriteria = getActiveKriteriaList($conn);
@@ -129,7 +171,7 @@ if ($method === 'GET') {
         array_push($queryParams, $needle, $needle, $needle, $needle);
     }
 
-    $sql = "SELECT id, kode, merek, model, chipset, tahun_rilis, status_aktif, created_at, updated_at FROM alternatif";
+    $sql = "SELECT id, kode, merek, model, chipset, gambar, tahun_rilis, status_aktif, created_at, updated_at FROM alternatif";
     if (count($where) > 0) {
         $sql .= " WHERE " . implode(' AND ', $where);
     }
@@ -372,8 +414,8 @@ if ($method === 'POST' && in_array($action, ['import_csv', 'preview_import'], tr
     ]);
 }
 
-if ($method === 'POST') {
-    $body = getJsonBody();
+if ($method === 'POST' && $action !== 'update') {
+    $body = smartphoneRequestBody();
     $kode = strtoupper(trim((string)($body['kode'] ?? '')));
     $merek = trim((string)($body['merek'] ?? ''));
     $model = trim((string)($body['model'] ?? ''));
@@ -397,10 +439,19 @@ if ($method === 'POST') {
     }
     $cek->close();
 
+    $gambar = null;
+    try {
+        if (isset($_FILES['gambar']) && ($_FILES['gambar']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $gambar = saveSmartphoneImage($_FILES['gambar']);
+        }
+    } catch (Throwable $e) {
+        sendJson(false, $e->getMessage(), null, 422);
+    }
+
     $conn->begin_transaction();
     try {
-    $stmt = $conn->prepare("INSERT INTO alternatif (kode, merek, model, chipset, tahun_rilis, status_aktif) VALUES (?, ?, ?, ?, ?, ?)");
-    $stmt->bind_param('ssssii', $kode, $merek, $model, $chipset, $tahun, $statusAktif);
+    $stmt = $conn->prepare("INSERT INTO alternatif (kode, merek, model, chipset, gambar, tahun_rilis, status_aktif) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    $stmt->bind_param('sssssii', $kode, $merek, $model, $chipset, $gambar, $tahun, $statusAktif);
     if (!$stmt->execute()) throw new RuntimeException($stmt->error);
     $newId = (int)$stmt->insert_id;
     $stmt->close();
@@ -417,13 +468,13 @@ if ($method === 'POST') {
         $stmtN->close();
     }
     $conn->commit();
-    } catch (Throwable $e) { $conn->rollback(); sendJson(false, 'Data smartphone tidak disimpan: ' . $e->getMessage(), null, 500); }
+    } catch (Throwable $e) { $conn->rollback(); deleteSmartphoneImage($gambar); sendJson(false, 'Data smartphone tidak disimpan: ' . $e->getMessage(), null, 500); }
 
     sendJson(true, 'Data smartphone berhasil ditambahkan.', ['id' => $newId], 201);
 }
 
-if ($method === 'PUT') {
-    $body = getJsonBody();
+if ($method === 'PUT' || ($method === 'POST' && $action === 'update')) {
+    $body = smartphoneRequestBody();
     $id = (int)($body['id'] ?? $_GET['id'] ?? 0);
     $kode = strtoupper(trim((string)($body['kode'] ?? '')));
     $merek = trim((string)($body['merek'] ?? ''));
@@ -448,10 +499,25 @@ if ($method === 'PUT') {
     }
     $cek->close();
 
+    $existing = $conn->query("SELECT gambar FROM alternatif WHERE id = {$id}");
+    if (!$existing || $existing->num_rows === 0) sendJson(false, 'Smartphone tidak ditemukan.', null, 404);
+    $oldImage = $existing->fetch_assoc()['gambar'] ?? null;
+    $newUpload = null;
+    try {
+        if (isset($_FILES['gambar']) && ($_FILES['gambar']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $newUpload = saveSmartphoneImage($_FILES['gambar']);
+            $gambar = $newUpload;
+        } else {
+            $gambar = !empty($body['hapus_gambar']) ? null : $oldImage;
+        }
+    } catch (Throwable $e) {
+        sendJson(false, $e->getMessage(), null, 422);
+    }
+
     $conn->begin_transaction();
     try {
-    $stmt = $conn->prepare("UPDATE alternatif SET kode = ?, merek = ?, model = ?, chipset = ?, tahun_rilis = ?, status_aktif = ? WHERE id = ?");
-    $stmt->bind_param('ssssiii', $kode, $merek, $model, $chipset, $tahun, $statusAktif, $id);
+    $stmt = $conn->prepare("UPDATE alternatif SET kode = ?, merek = ?, model = ?, chipset = ?, gambar = ?, tahun_rilis = ?, status_aktif = ? WHERE id = ?");
+    $stmt->bind_param('sssssiii', $kode, $merek, $model, $chipset, $gambar, $tahun, $statusAktif, $id);
     if (!$stmt->execute()) throw new RuntimeException($stmt->error);
     $stmt->close();
 
@@ -467,7 +533,9 @@ if ($method === 'PUT') {
         $stmtN->close();
     }
     $conn->commit();
-    } catch (Throwable $e) { $conn->rollback(); sendJson(false, 'Perubahan smartphone dibatalkan: ' . $e->getMessage(), null, 500); }
+    } catch (Throwable $e) { $conn->rollback(); deleteSmartphoneImage($newUpload); sendJson(false, 'Perubahan smartphone dibatalkan: ' . $e->getMessage(), null, 500); }
+
+    if ($oldImage !== $gambar) deleteSmartphoneImage($oldImage);
 
     sendJson(true, 'Data smartphone berhasil diperbarui.');
 }

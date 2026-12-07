@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Search, Smartphone, Eye, X, Cpu, Calendar } from 'lucide-react';
 import { apiFetch, formatRupiah } from '../../api';
 import { useToast } from '../../components/Toast';
+import SmartphoneImage from '../../components/SmartphoneImage';
 
 export default function KatalogPage() {
   const [items, setItems] = useState([]);
@@ -150,6 +151,7 @@ export default function KatalogPage() {
         <div className="katalog-grid">
           {visibleItems.map((hp) => (
             <div className="hp-card" key={hp.id}>
+              <SmartphoneImage brand={hp.merek} model={hp.model} image={hp.gambar} />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className="badge badge-blue">{hp.kode}</span>
                 <span className="badge badge-gray">{hp.merek}</span>
@@ -245,8 +247,8 @@ export default function KatalogPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Kriteria</th>
-                    <th>Jenis</th>
+                    <th style={{ textAlign: 'left' }}>Kriteria</th>
+                    <th style={{ textAlign: 'left' }}>Jenis</th>
                     <th className="num">Nilai Spesifikasi</th>
                   </tr>
                 </thead>
@@ -255,10 +257,10 @@ export default function KatalogPage() {
                     const val = selectedHp.nilai?.[k.id];
                     return (
                       <tr key={k.id}>
-                        <td>
+                        <td style={{ textAlign: 'left' }}>
                           <strong>{k.kode}</strong> — {k.nama}
                         </td>
-                        <td>
+                        <td style={{ textAlign: 'left' }}>
                           <span
                             className={`badge ${
                               k.jenis === 'benefit' ? 'badge-green' : 'badge-amber'
