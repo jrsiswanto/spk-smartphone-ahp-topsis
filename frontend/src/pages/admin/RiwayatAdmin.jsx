@@ -204,7 +204,7 @@ export default function RiwayatAdmin() {
                         {row.top1_model ? (
                           <>
                             <strong>
-                              {row.top1_kode} — {row.top1_model}
+                              {row.top1_kode} ({row.top1_model})
                             </strong>
                             <div style={{ fontSize: 12, color: '#64748b' }}>{row.top1_merek}</div>
                           </>
@@ -302,7 +302,7 @@ export default function RiwayatAdmin() {
                           </td>
                           <td>
                             <strong>
-                              {r.kode} — {r.model}
+                              {r.kode} ({r.model})
                             </strong>{' '}
                             <span style={{ fontSize: 12, color: '#64748b' }}>({r.merek})</span>
                           </td>

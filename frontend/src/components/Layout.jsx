@@ -72,17 +72,17 @@ export default function Layout({ user, onLogout, children }) {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isAdmin ? 'admin-shell' : 'user-shell'}`}>
       {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
 
-      <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
+      <aside className={`sidebar user-sidebar ${isAdmin ? 'admin-sidebar' : ''} ${sidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
           <div className="sidebar-brand-icon">
             <Smartphone size={20} />
           </div>
           <div className="sidebar-brand-text">
-            <h1>SPK Smartphone</h1>
-            <span>Metode AHP – TOPSIS</span>
+            <h1>Smart<span className="user-brand-accent">Choice</span></h1>
+            <span>Metode AHP &amp; TOPSIS</span>
           </div>
           <button
             className="menu-toggle-btn"
@@ -114,9 +114,11 @@ export default function Layout({ user, onLogout, children }) {
           })}
         </nav>
 
-        <div className="sidebar-footer">
-          <div>Role Aktif: <strong style={{ color: '#fff' }}>{isAdmin ? 'Administrator' : 'Pengguna'}</strong></div>
-          <div style={{ marginTop: 2 }}>React + PHP Native + MySQL</div>
+        <div className="sidebar-footer user-sidebar-footer">
+          <div className="user-role-card">
+            <span>Role Aktif:</span>
+            <strong className={isAdmin ? 'admin-role-card' : ''}><i />{isAdmin ? 'Administrator' : 'Pengguna'}</strong>
+          </div>
         </div>
       </aside>
 

@@ -224,7 +224,7 @@ export default function KatalogPage() {
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3>
-                {selectedHp.kode} — {selectedHp.merek} {selectedHp.model}
+                {selectedHp.kode} ({selectedHp.merek} {selectedHp.model})
               </h3>
               <button
                 className="btn btn-xs btn-secondary"
@@ -258,7 +258,7 @@ export default function KatalogPage() {
                     return (
                       <tr key={k.id}>
                         <td style={{ textAlign: 'left' }}>
-                          <strong>{k.kode}</strong> — {k.nama}
+                          <strong>{k.kode}</strong> ({k.nama})
                         </td>
                         <td style={{ textAlign: 'left' }}>
                           <span

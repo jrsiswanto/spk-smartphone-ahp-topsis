@@ -44,7 +44,7 @@ if ($method === 'GET' && $action === 'template_csv') {
     fputcsv($out, $headers);
 
     // Sertakan 3 contoh baris dari data smartphone aktif pertama
-    $resAlt = $conn->query("SELECT id, kode FROM alternatif WHERE status_aktif = 1 ORDER BY kode ASC LIMIT 3");
+    $resAlt = $conn->query("SELECT id, kode FROM alternatif WHERE status_aktif = 1 ORDER BY CAST(SUBSTRING(kode, 2) AS UNSIGNED) ASC LIMIT 3");
     while ($a = $resAlt->fetch_assoc()) {
         $aid = (int)$a['id'];
         $row = [$a['kode']];
@@ -75,7 +75,7 @@ if ($method === 'GET') {
         $needle = "%{$search}%";
         $queryParams = [$needle, $needle, $needle];
     }
-    $sqlAlt .= " ORDER BY kode ASC, id ASC";
+    $sqlAlt .= " ORDER BY CAST(SUBSTRING(kode, 2) AS UNSIGNED) ASC, id ASC";
 
     $resAlt = $conn->query($sqlAlt, $queryParams);
     $rows = [];

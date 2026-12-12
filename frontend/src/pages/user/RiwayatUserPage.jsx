@@ -153,7 +153,7 @@ export default function RiwayatUserPage() {
                         {row.top1_model ? (
                           <>
                             <strong>
-                              {row.top1_kode} — {row.top1_model}
+                              {row.top1_kode} ({row.top1_model})
                             </strong>
                             <div style={{ fontSize: 12, color: '#64748b' }}>{row.top1_merek}</div>
                           </>
@@ -260,7 +260,7 @@ export default function RiwayatUserPage() {
                             </td>
                             <td>
                               <strong>
-                                {r.kode} — {r.model}
+                                {r.kode} ({r.model})
                               </strong>{' '}
                               <span style={{ color: '#64748b', fontSize: 12 }}>({r.merek})</span>
                             </td>

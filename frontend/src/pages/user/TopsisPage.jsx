@@ -323,7 +323,7 @@ export default function TopsisPage() {
                 Rekomendasi Terbaik (Peringkat #1 dari {ranking.length} Kandidat)
               </div>
               <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
-                {ranking[0].kode} — {ranking[0].merek} {ranking[0].model}
+                {ranking[0].kode} ({ranking[0].merek} {ranking[0].model})
               </div>
               <div style={{ fontSize: 13, marginTop: 2 }}>
                 Chipset: <strong>{ranking[0].chipset}</strong> • Harga:{' '}
@@ -353,7 +353,7 @@ export default function TopsisPage() {
               <div className="bar-chart">
                 {top10.map((item) => (
                   <div className="bar-row" key={item.alternatif_id}>
-                    <div className="bar-label" title={`${item.kode} - ${item.model}`}>
+                    <div className="bar-label" title={`${item.kode} (${item.model})`}>
                       <strong>#{item.peringkat}</strong> {item.kode} {item.model}
                     </div>
                     <div className="bar-track">

@@ -229,7 +229,7 @@ export default function UserDashboard({ user }) {
                           </td>
                           <td>
                             <strong>
-                              {item.kode} — {item.model}
+                              {item.kode} ({item.model})
                             </strong>
                             <div style={{ fontSize: 12, color: '#64748b' }}>
                               {item.merek} • {item.chipset}

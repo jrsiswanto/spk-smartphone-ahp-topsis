@@ -149,18 +149,16 @@ if ($method === 'GET') {
     }
 
     // Daftar smartphone + filter katalog
-    $aktifOnly = isset($_GET['aktif_only']) && $_GET['aktif_only'] === '1';
     $search = trim((string)($_GET['search'] ?? ''));
     $merek = trim((string)($_GET['merek'] ?? ''));
     $maxHarga = isset($_GET['max_harga']) && $_GET['max_harga'] !== '' ? (float)$_GET['max_harga'] : null;
     $minRam = isset($_GET['min_ram']) && $_GET['min_ram'] !== '' ? (float)$_GET['min_ram'] : null;
     $minBaterai = isset($_GET['min_baterai']) && $_GET['min_baterai'] !== '' ? (float)$_GET['min_baterai'] : null;
 
-    $where = [];
+    // Admin and catalog lists operate on currently eligible alternatives only;
+    // inactive legacy rows remain stored for referential history preservation.
+    $where = ['status_aktif = 1'];
     $queryParams = [];
-    if ($aktifOnly) {
-        $where[] = "status_aktif = 1";
-    }
     if ($merek !== '' && strtolower($merek) !== 'semua') {
         $where[] = 'LOWER(merek) = LOWER(?)';
         $queryParams[] = $merek;
@@ -175,7 +173,7 @@ if ($method === 'GET') {
     if (count($where) > 0) {
         $sql .= " WHERE " . implode(' AND ', $where);
     }
-    $sql .= " ORDER BY kode ASC, id ASC";
+    $sql .= " ORDER BY CAST(SUBSTRING(kode, 2) AS UNSIGNED) ASC, id ASC";
 
     $res = $conn->query($sql, $queryParams);
     $items = [];

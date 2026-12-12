@@ -259,7 +259,7 @@ export default function AhpPage() {
                   {kriteria.map((ki, i) => (
                     <tr key={ki.id}>
                       <td className="ahp-criteria-cell" style={{ textAlign: 'left', fontWeight: 600 }}>
-                        {ki.kode} — {ki.nama}{' '}
+                        {ki.kode} ({ki.nama}){' '}
                         <span
                           className={`badge ${ki.jenis === 'benefit' ? 'badge-green' : 'badge-amber'}`}
                           style={{ marginLeft: 4, fontSize: 10.5 }}
@@ -379,7 +379,7 @@ export default function AhpPage() {
                       {(hasil.bobot_kriteria || []).map((bk) => (
                         <tr key={bk.kriteria_id}>
                           <td>
-                            <strong>{bk.kode}</strong> — {bk.nama}
+                            <strong>{bk.kode}</strong> ({bk.nama})
                           </td>
                           <td>
                             <span
@@ -481,7 +481,7 @@ export default function AhpPage() {
                       {kriteria.map((k, i) => (
                         <tr key={k.id}>
                           <td>
-                            <strong>{k.kode}</strong> — {k.nama}
+                            <strong>{k.kode}</strong> ({k.nama})
                           </td>
                           {hasil.detail_perhitungan.matriks_normalisasi[i].map((val, j) => (
                             <td key={j} className="num">

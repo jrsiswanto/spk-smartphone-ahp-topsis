@@ -79,8 +79,11 @@ if ($method === 'GET') {
     }
 
     // Ambil daftar hasil_ranking tersimpan beserta data alternatif (termasuk yang sudah soft-delete)
+    $snapshotColumnResult = $conn->query("SELECT COUNT(*) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'hasil_ranking' AND column_name = 'snapshot_json'");
+    $hasSnapshotColumn = (int)($snapshotColumnResult->fetch_assoc()['c'] ?? 0) > 0;
+    $snapshotSelect = $hasSnapshotColumn ? 'hr.snapshot_json' : 'NULL AS snapshot_json';
     $resRank = $conn->query("
-        SELECT hr.alternatif_id, hr.d_plus, hr.d_minus, hr.nilai_v, hr.peringkat,
+        SELECT hr.alternatif_id, hr.d_plus, hr.d_minus, hr.nilai_v, hr.peringkat, {$snapshotSelect},
                a.kode, a.merek, a.model, a.chipset, a.tahun_rilis, a.status_aktif
         FROM hasil_ranking hr
         JOIN alternatif a ON a.id = hr.alternatif_id
@@ -93,15 +96,23 @@ if ($method === 'GET') {
     $altForCalc = [];
     while ($rr = $resRank->fetch_assoc()) {
         $aid = (int)$rr['alternatif_id'];
+        $snapshot = !empty($rr['snapshot_json']) ? json_decode($rr['snapshot_json'], true) : null;
+        $snapshot = is_array($snapshot) ? $snapshot : [];
+        $kode = $snapshot['kode'] ?? $rr['kode'];
+        $merek = $snapshot['merek'] ?? $rr['merek'];
+        $model = $snapshot['model'] ?? $rr['model'];
+        $chipset = $snapshot['chipset'] ?? $rr['chipset'];
+        $tahunRilis = $snapshot['tahun_rilis'] ?? $rr['tahun_rilis'];
+        $statusAktif = $snapshot['status_aktif'] ?? $rr['status_aktif'];
         $altIds[] = $aid;
         $savedRanking[] = [
             'alternatif_id' => $aid,
-            'kode' => $rr['kode'],
-            'merek' => $rr['merek'],
-            'model' => $rr['model'],
-            'chipset' => $rr['chipset'],
-            'tahun_rilis' => (int)$rr['tahun_rilis'],
-            'status_aktif' => (int)$rr['status_aktif'],
+            'kode' => $kode,
+            'merek' => $merek,
+            'model' => $model,
+            'chipset' => $chipset,
+            'tahun_rilis' => (int)$tahunRilis,
+            'status_aktif' => (int)$statusAktif,
             'd_plus' => (float)$rr['d_plus'],
             'd_minus' => (float)$rr['d_minus'],
             'nilai_v' => (float)$rr['nilai_v'],
@@ -109,12 +120,12 @@ if ($method === 'GET') {
         ];
         $altForCalc[$aid] = [
             'id' => $aid,
-            'kode' => $rr['kode'],
-            'merek' => $rr['merek'],
-            'model' => $rr['model'],
-            'chipset' => $rr['chipset'],
-            'tahun_rilis' => (int)$rr['tahun_rilis'],
-            'nilai' => [],
+            'kode' => $kode,
+            'merek' => $merek,
+            'model' => $model,
+            'chipset' => $chipset,
+            'tahun_rilis' => (int)$tahunRilis,
+            'nilai' => is_array($snapshot['nilai'] ?? null) ? $snapshot['nilai'] : [],
         ];
     }
 
@@ -126,14 +137,16 @@ if ($method === 'GET') {
             $aid = (int)$rp['alternatif_id'];
             $kid = (int)$rp['kriteria_id'];
             if (isset($altForCalc[$aid])) {
-                $altForCalc[$aid]['nilai'][$kid] = (float)$rp['nilai'];
+                if (!array_key_exists($kid, $altForCalc[$aid]['nilai'])) {
+                    $altForCalc[$aid]['nilai'][$kid] = (float)$rp['nilai'];
+                }
             }
         }
     }
 
     // Urutkan kandidat sesuai kode untuk tampilan tabel matriks X, R, Y yang rapi
     $altListOrdered = array_values($altForCalc);
-    usort($altListOrdered, fn($a, $b) => strcmp($a['kode'], $b['kode']));
+    usort($altListOrdered, fn($a, $b) => strnatcasecmp($a['kode'], $b['kode']));
 
     $langkah = null;
     if (count($altListOrdered) > 0 && count($kriteriaList) > 0) {
@@ -266,7 +279,7 @@ if ($method === 'POST') {
         $sqlAlt .= ' AND LOWER(merek) = LOWER(?)';
         $altParams[] = $merek;
     }
-    $sqlAlt .= " ORDER BY kode ASC, id ASC";
+    $sqlAlt .= " ORDER BY CAST(SUBSTRING(kode, 2) AS UNSIGNED) ASC, id ASC";
 
     $resAlt = $conn->query($sqlAlt, $altParams);
     $candidates = [];

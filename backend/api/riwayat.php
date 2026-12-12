@@ -14,6 +14,8 @@ require_once __DIR__ . '/../config/auth_helper.php';
 $method = $_SERVER['REQUEST_METHOD'];
 $action = $_GET['action'] ?? '';
 $user = getAuthUser($conn);
+$snapshotColumnResult = $conn->query("SELECT COUNT(*) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'hasil_ranking' AND column_name = 'snapshot_json'");
+$snapshotSelect = ((int)($snapshotColumnResult->fetch_assoc()['c'] ?? 0) > 0) ? 'hr.snapshot_json' : 'NULL AS snapshot_json';
 
 if ($method === 'GET' && $action === 'export_csv') {
     $id = (int)($_GET['id'] ?? 0);
@@ -41,7 +43,7 @@ if ($method === 'GET' && $action === 'export_csv') {
     }
 
     $resRank = $conn->query("
-        SELECT hr.peringkat, a.kode, a.merek, a.model, a.chipset, a.tahun_rilis,
+        SELECT hr.peringkat, a.kode, a.merek, a.model, a.chipset, a.tahun_rilis, {$snapshotSelect},
                hr.d_plus, hr.d_minus, hr.nilai_v,
                (SELECT pn.nilai FROM penilaian pn JOIN kriteria k ON k.id = pn.kriteria_id WHERE pn.alternatif_id = a.id AND k.kode = 'C1' LIMIT 1) AS harga,
                (SELECT pn.nilai FROM penilaian pn JOIN kriteria k ON k.id = pn.kriteria_id WHERE pn.alternatif_id = a.id AND k.kode = 'C2' LIMIT 1) AS ram,
@@ -74,16 +76,19 @@ if ($method === 'GET' && $action === 'export_csv') {
     ]);
 
     while ($r = $resRank->fetch_assoc()) {
+        $snapshot = !empty($r['snapshot_json']) ? json_decode($r['snapshot_json'], true) : null;
+        $snapshot = is_array($snapshot) ? $snapshot : [];
+        $historicalValues = $snapshot['nilai_by_kode'] ?? [];
         fputcsv($out, [
             $r['peringkat'],
-            $r['kode'],
-            $r['merek'],
-            $r['model'],
-            $r['chipset'],
-            $r['tahun_rilis'],
-            $r['harga'] !== null ? number_format((float)$r['harga'], 2, '.', '') : '',
-            $r['ram'] ?? '',
-            $r['baterai'] ?? '',
+            $snapshot['kode'] ?? $r['kode'],
+            $snapshot['merek'] ?? $r['merek'],
+            $snapshot['model'] ?? $r['model'],
+            $snapshot['chipset'] ?? $r['chipset'],
+            $snapshot['tahun_rilis'] ?? $r['tahun_rilis'],
+            isset($historicalValues['C1']) ? number_format((float)$historicalValues['C1'], 2, '.', '') : ($r['harga'] !== null ? number_format((float)$r['harga'], 2, '.', '') : ''),
+            $historicalValues['C2'] ?? $r['ram'] ?? '',
+            $historicalValues['C3'] ?? $r['baterai'] ?? '',
             number_format((float)$r['d_plus'], 6, '.', ''),
             number_format((float)$r['d_minus'], 6, '.', ''),
             number_format((float)$r['nilai_v'], 6, '.', ''),
@@ -120,7 +125,7 @@ if ($method === 'GET') {
 
         $ranking = [];
         $resR = $conn->query("
-            SELECT hr.peringkat, hr.d_plus, hr.d_minus, hr.nilai_v,
+            SELECT hr.peringkat, hr.d_plus, hr.d_minus, hr.nilai_v, {$snapshotSelect},
                    a.id AS alternatif_id, a.kode, a.merek, a.model, a.chipset, a.tahun_rilis, a.status_aktif,
                    (SELECT pn.nilai FROM penilaian pn JOIN kriteria k ON k.id = pn.kriteria_id WHERE pn.alternatif_id = a.id AND k.kode = 'C1' LIMIT 1) AS harga,
                    (SELECT pn.nilai FROM penilaian pn JOIN kriteria k ON k.id = pn.kriteria_id WHERE pn.alternatif_id = a.id AND k.kode = 'C2' LIMIT 1) AS ram,
@@ -131,18 +136,21 @@ if ($method === 'GET') {
             ORDER BY hr.peringkat ASC
         ");
         while ($rr = $resR->fetch_assoc()) {
+            $snapshot = !empty($rr['snapshot_json']) ? json_decode($rr['snapshot_json'], true) : null;
+            $snapshot = is_array($snapshot) ? $snapshot : [];
+            $historicalValues = $snapshot['nilai_by_kode'] ?? [];
             $ranking[] = [
                 'peringkat' => (int)$rr['peringkat'],
                 'alternatif_id' => (int)$rr['alternatif_id'],
-                'kode' => $rr['kode'],
-                'merek' => $rr['merek'],
-                'model' => $rr['model'],
-                'chipset' => $rr['chipset'],
-                'tahun_rilis' => (int)$rr['tahun_rilis'],
-                'status_aktif' => (int)$rr['status_aktif'],
-                'harga' => $rr['harga'] !== null ? (float)$rr['harga'] : null,
-                'ram' => $rr['ram'] !== null ? (float)$rr['ram'] : null,
-                'baterai' => $rr['baterai'] !== null ? (float)$rr['baterai'] : null,
+                'kode' => $snapshot['kode'] ?? $rr['kode'],
+                'merek' => $snapshot['merek'] ?? $rr['merek'],
+                'model' => $snapshot['model'] ?? $rr['model'],
+                'chipset' => $snapshot['chipset'] ?? $rr['chipset'],
+                'tahun_rilis' => (int)($snapshot['tahun_rilis'] ?? $rr['tahun_rilis']),
+                'status_aktif' => (int)($snapshot['status_aktif'] ?? $rr['status_aktif']),
+                'harga' => isset($historicalValues['C1']) ? (float)$historicalValues['C1'] : ($rr['harga'] !== null ? (float)$rr['harga'] : null),
+                'ram' => isset($historicalValues['C2']) ? (float)$historicalValues['C2'] : ($rr['ram'] !== null ? (float)$rr['ram'] : null),
+                'baterai' => isset($historicalValues['C3']) ? (float)$historicalValues['C3'] : ($rr['baterai'] !== null ? (float)$rr['baterai'] : null),
                 'd_plus' => (float)$rr['d_plus'],
                 'd_minus' => (float)$rr['d_minus'],
                 'nilai_v' => (float)$rr['nilai_v'],

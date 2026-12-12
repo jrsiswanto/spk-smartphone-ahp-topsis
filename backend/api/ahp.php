@@ -26,38 +26,26 @@ function getKriteriaAktif(PdoCompatConnection $conn): array {
 }
 
 /**
- * Preset matriks perbandingan default yang konsisten (untuk 6 kriteria utama:
- * C1 Harga, C2 RAM, C3 Baterai, C4 Kamera, C5 Prosesor, C6 Berat).
- * Untuk jumlah kriteria != 6, mengembalikan matriks identitas (semua sama penting = 1).
+ * Preset perbandingan dari workbook AHP-TOPSIS untuk enam kriteria pertama.
+ * Jika ada kriteria tambahan (C7 saat ini), nilainya netral 1:1 terhadap
+ * kriteria lain karena workbook rujukan tidak menentukan perbandingannya.
  */
 function buildDefaultMatrix(int $n): array {
-    if ($n === 6) {
-        // Matriks perbandingan seimbang & konsisten (CR = 0.012296 <= 0.10):
-        // Urutan prioritas: C1 Harga > C5 Prosesor > C3 Baterai > C2 RAM > C4 Kamera > C6 Berat
-        $upper = [
-            [1, 3, 2, 4, 2, 5],
-            [0, 1, 0.5, 2, 0.5, 3],
-            [0, 0, 1, 2, 1, 4],
-            [0, 0, 0, 1, 0.5, 2],
-            [0, 0, 0, 0, 1, 4],
-            [0, 0, 0, 0, 0, 1],
-        ];
-        $m = [];
-        for ($i = 0; $i < 6; $i++) {
-            $m[$i] = array_fill(0, 6, 1.0);
+    $m = array_fill(0, $n, array_fill(0, $n, 1.0));
+    $upper = [
+        [1, 2, 2, 3, 1, 6],
+        [0, 1, 1, 1, 0.5, 3],
+        [0, 0, 1, 2, 1, 4],
+        [0, 0, 0, 1, 0.5, 2],
+        [0, 0, 0, 0, 1, 5],
+        [0, 0, 0, 0, 0, 1],
+    ];
+    $baseN = min($n, count($upper));
+    for ($i = 0; $i < $baseN; $i++) {
+        for ($j = $i + 1; $j < $baseN; $j++) {
+            $m[$i][$j] = (float)$upper[$i][$j];
+            $m[$j][$i] = 1.0 / (float)$upper[$i][$j];
         }
-        for ($i = 0; $i < 6; $i++) {
-            for ($j = $i + 1; $j < 6; $j++) {
-                $m[$i][$j] = (float)$upper[$i][$j];
-                $m[$j][$i] = 1.0 / (float)$upper[$i][$j];
-            }
-        }
-        return $m;
-    }
-
-    $m = [];
-    for ($i = 0; $i < $n; $i++) {
-        $m[$i] = array_fill(0, $n, 1.0);
     }
     return $m;
 }

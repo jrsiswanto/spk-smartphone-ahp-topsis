@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Smartphone, LogIn, UserPlus, KeyRound } from 'lucide-react';
+import { Smartphone, LogIn, UserPlus, KeyRound, Mail, LockKeyhole, Eye, EyeOff } from 'lucide-react';
 import { apiFetch } from '../api';
 import { useToast } from '../components/Toast';
 
 export function LoginPage({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
@@ -53,8 +54,8 @@ export function LoginPage({ onLogin }) {
             <Smartphone size={24} />
           </div>
           <div>
-            <div style={{ fontWeight: 800, fontSize: 16 }}>SPK Smartphone</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>Metode AHP – TOPSIS</div>
+            <div className="auth-login-brand-name">SmartChoice</div>
+            <div className="auth-login-brand-subtitle">Metode AHP &amp; TOPSIS</div>
           </div>
         </div>
 
@@ -66,26 +67,35 @@ export function LoginPage({ onLogin }) {
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label>Email</label>
-            <input
-              type="email"
-              className="form-control"
-              placeholder="nama@email.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
+            <div className="auth-login-input-wrap">
+              <Mail size={15} />
+              <input
+                type="email"
+                className="form-control"
+                placeholder="nama@email.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
           </div>
 
           <div className="form-group">
             <label>Password</label>
-            <input
-              type="password"
-              className="form-control"
-              placeholder="Masukkan password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-            />
+            <div className="auth-login-input-wrap">
+              <LockKeyhole size={15} />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="form-control"
+                placeholder="Masukkan password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              <button type="button" className="auth-login-eye" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}>
+                {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </div>
 
           <div style={{ textAlign: 'right', marginBottom: 16, fontSize: 13 }}>
@@ -100,12 +110,12 @@ export function LoginPage({ onLogin }) {
 
         <div className="auth-demo-box">
           <div style={{ fontWeight: 600, marginBottom: 6, color: '#334155' }}>Akun Uji Cepat:</div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-xs btn-secondary" onClick={() => fillDemo('user')}>
-              Pengguna (user@spk.test)
+          <div className="auth-login-demo-list">
+            <button type="button" className="auth-login-demo-row" onClick={() => fillDemo('user')}>
+              <span>Pengguna</span><small>user@spk.test</small>
             </button>
-            <button type="button" className="btn btn-xs btn-secondary" onClick={() => fillDemo('admin')}>
-              Admin (admin@spk.test)
+            <button type="button" className="auth-login-demo-row" onClick={() => fillDemo('admin')}>
+              <span>Admin</span><small>admin@spk.test</small>
             </button>
           </div>
         </div>
