@@ -26,9 +26,7 @@ function getKriteriaAktif(PdoCompatConnection $conn): array {
 }
 
 /**
- * Preset perbandingan dari workbook AHP-TOPSIS untuk enam kriteria pertama.
- * Jika ada kriteria tambahan (C7 saat ini), nilainya netral 1:1 terhadap
- * kriteria lain karena workbook rujukan tidak menentukan perbandingannya.
+ * Preset perbandingan dari workbook AHP-TOPSIS untuk enam kriteria.
  */
 function buildDefaultMatrix(int $n): array {
     $m = array_fill(0, $n, array_fill(0, $n, 1.0));
@@ -86,6 +84,31 @@ if ($method === 'GET') {
     }
     $stmtP->close();
 
+    // Kolom DECIMAL menyimpan 1/3, 1/7, dan pecahan Saaty lain dengan
+    // pembulatan terbatas. Normalisasi pasangan tersimpan ke skala Saaty
+    // terdekat dan bentuk ulang segitiga bawah agar matriks tetap resiprokal.
+    if ($savedPairs > 0) {
+        $saatyScale = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0,
+            1 / 2, 1 / 3, 1 / 4, 1 / 5, 1 / 6, 1 / 7, 1 / 8, 1 / 9];
+        for ($i = 0; $i < $n; $i++) {
+            $matriks[$i][$i] = 1.0;
+            for ($j = $i + 1; $j < $n; $j++) {
+                $stored = (float)$matriks[$i][$j];
+                $nearest = $stored;
+                $smallestDifference = INF;
+                foreach ($saatyScale as $allowed) {
+                    $difference = abs($stored - $allowed);
+                    if ($difference < $smallestDifference) {
+                        $smallestDifference = $difference;
+                        $nearest = $allowed;
+                    }
+                }
+                $matriks[$i][$j] = $nearest;
+                $matriks[$j][$i] = 1.0 / $nearest;
+            }
+        }
+    }
+
     // Muat bobot tersimpan milik pengguna
     $stmtB = $conn->prepare("
         SELECT ab.kriteria_id, ab.bobot, ab.lambda_max, ab.ci, ab.cr, ab.status, ab.updated_at
@@ -118,6 +141,11 @@ if ($method === 'GET') {
         $status = 'kedaluwarsa';
     }
 
+    $matrixResponse = $savedPairs > 0 ? $matriks : buildDefaultMatrix($n);
+    if ($savedPairs === 0 && $status === 'kedaluwarsa') {
+        $matrixResponse = array_fill(0, $n, array_fill(0, $n, null));
+    }
+
     $hasilDetail = null;
     if ($savedPairs >= ($n * $n)) {
         try {
@@ -141,7 +169,7 @@ if ($method === 'GET') {
 
     sendJson(true, 'Data AHP berhasil dimuat.', [
         'kriteria' => $kriteria,
-        'matriks' => $savedPairs > 0 ? $matriks : buildDefaultMatrix($n),
+        'matriks' => $matrixResponse,
         'sudah_tersimpan' => count($bobotRows) > 0,
         'preset_default' => buildDefaultMatrix($n),
         'status' => $status,
@@ -165,6 +193,37 @@ if ($method === 'POST') {
 
     if ($n < 2) {
         sendJson(false, 'Jumlah kriteria aktif kurang dari 2.', null, 422);
+    }
+
+    if (($body['action'] ?? '') === 'reset') {
+        $stmtCount = $conn->prepare("SELECT COUNT(*) AS c FROM ahp_bobot ab JOIN kriteria k ON k.id = ab.kriteria_id AND k.status_aktif = 1 WHERE ab.user_id = ?");
+        $stmtCount->bind_param('i', $uid);
+        $stmtCount->execute();
+        $activeWeightCount = (int)($stmtCount->get_result()->fetch_assoc()['c'] ?? 0);
+        $stmtCount->close();
+
+        $conn->begin_transaction();
+        try {
+            $delP = $conn->prepare("DELETE FROM ahp_perbandingan WHERE user_id = ? AND kriteria_i IN (SELECT id FROM kriteria WHERE status_aktif = 1) AND kriteria_j IN (SELECT id FROM kriteria WHERE status_aktif = 1)");
+            $delP->bind_param('i', $uid);
+            $delP->execute();
+            $delP->close();
+
+            $invalidate = $conn->prepare("UPDATE ahp_bobot SET status = 'kedaluwarsa' WHERE user_id = ? AND kriteria_id IN (SELECT id FROM kriteria WHERE status_aktif = 1)");
+            $invalidate->bind_param('i', $uid);
+            $invalidate->execute();
+            $invalidate->close();
+            $conn->commit();
+        } catch (Throwable $e) {
+            $conn->rollback();
+            sendJson(false, 'Gagal mereset matriks AHP: ' . $e->getMessage(), null, 500);
+        }
+
+        $resetStatus = $activeWeightCount > 0 ? 'kedaluwarsa' : 'belum_diisi';
+        sendJson(true, 'Matriks perbandingan dikosongkan. Bobot lama tidak digunakan; isi perbandingan lalu hitung AHP untuk membuka TOPSIS.', [
+            'reset' => true,
+            'status' => $resetStatus,
+        ]);
     }
 
     $matriksInput = $body['matriks'] ?? null;
@@ -211,7 +270,7 @@ if ($method === 'POST') {
     // Simpan matriks perbandingan dan bobot prioritas ke database secara transaksional
     $conn->begin_transaction();
     try {
-        $delP = $conn->prepare("DELETE FROM ahp_perbandingan WHERE user_id = ?");
+        $delP = $conn->prepare("DELETE FROM ahp_perbandingan WHERE user_id = ? AND kriteria_i IN (SELECT id FROM kriteria WHERE status_aktif = 1) AND kriteria_j IN (SELECT id FROM kriteria WHERE status_aktif = 1)");
         $delP->bind_param('i', $uid);
         $delP->execute();
         $delP->close();
@@ -228,7 +287,7 @@ if ($method === 'POST') {
         }
         $insP->close();
 
-        $delB = $conn->prepare("DELETE FROM ahp_bobot WHERE user_id = ?");
+        $delB = $conn->prepare("DELETE FROM ahp_bobot WHERE user_id = ? AND kriteria_id IN (SELECT id FROM kriteria WHERE status_aktif = 1)");
         $delB->bind_param('i', $uid);
         $delB->execute();
         $delB->close();

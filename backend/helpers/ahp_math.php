@@ -65,9 +65,33 @@ function hitungAHP(array $matriksInput): array {
         if (!isset($matriksInput[$i]) || !is_array($matriksInput[$i]) || count($matriksInput[$i]) !== $n) {
             throw new InvalidArgumentException("Matriks perbandingan harus berbentuk bujur sangkar {$n} x {$n}.");
         }
-        $matriks[$i] = [];
+        $matriks[$i] = array_fill(0, $n, 1.0);
         for ($j = 0; $j < $n; $j++) {
-            $val = (float)$matriksInput[$i][$j];
+            // Diagonal adalah nilai tetap AHP. Beberapa versi UI lama
+            // mengirim null pada sel diagonal yang tidak dapat diedit.
+            if ($i === $j) {
+                $diagonal = $matriksInput[$i][$j];
+                if ($diagonal !== null && $diagonal !== '' && (!is_numeric($diagonal) || abs((float)$diagonal - 1.0) > 1e-9)) {
+                    throw new InvalidArgumentException("Nilai diagonal kriteria baris " . ($i + 1) . " kolom " . ($j + 1) . " harus 1.");
+                }
+                $matriks[$i][$j] = 1.0;
+                continue;
+            }
+
+            // Hanya segitiga atas yang merupakan input pengguna. Segitiga
+            // bawah dibentuk ulang dari nilai resiprokalnya setelah validasi.
+            if ($j < $i) {
+                continue;
+            }
+
+            $rawValue = $matriksInput[$i][$j];
+            if (is_string($rawValue) && preg_match('/^\s*1\s*\/\s*([2-9])\s*$/', $rawValue, $fraction)) {
+                $val = 1.0 / (int)$fraction[1];
+            } elseif (is_numeric($rawValue)) {
+                $val = (float)$rawValue;
+            } else {
+                throw new InvalidArgumentException("Nilai perbandingan baris " . ($i + 1) . " kolom " . ($j + 1) . " harus berupa skala Saaty 1–9 atau pecahan 1/2–1/9.");
+            }
             $validSaaty = false;
             foreach ($skalaSaaty as $allowed) {
                 if (abs($val - $allowed) < 1e-9) {
@@ -82,7 +106,7 @@ function hitungAHP(array $matriksInput): array {
         }
     }
 
-    // Pastikan diagonal utama tepat bernilai 1 dan konsistensi resiprokal segitiga bawah
+    // Pastikan matriks resiprokal; diagonal utama selalu bernilai 1.
     for ($i = 0; $i < $n; $i++) {
         $matriks[$i][$i] = 1.0;
         for ($j = $i + 1; $j < $n; $j++) {

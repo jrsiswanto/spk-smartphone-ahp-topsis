@@ -68,7 +68,8 @@ export default function AhpPage() {
         }
         const d = res.data;
         setKriteria(d.kriteria || []);
-        setMatriks(d.matriks || []);
+        const loadedMatrix = d.matriks || [];
+        setMatriks(loadedMatrix.map((row, i) => row.map((value, j) => (i === j ? 1 : value))));
         setPresetDefault(d.preset_default || []);
         setStatusTersimpan(d.status || 'belum_diisi');
         if (d.detail_perhitungan && d.sudah_tersimpan) {
@@ -99,6 +100,15 @@ export default function AhpPage() {
 
   // Ubah nilai sel (i, j) pada segitiga atas & otomatis isi kebalikannya pada (j, i)
   function handleCellChange(i, j, newVal) {
+    if (newVal === '') {
+      setMatriks((prev) => {
+        const next = prev.map((row) => [...row]);
+        next[i][j] = null;
+        next[j][i] = null;
+        return next;
+      });
+      return;
+    }
     const num = parseFloat(newVal);
     if (!num || num <= 0) return;
     setMatriks((prev) => {
@@ -109,11 +119,28 @@ export default function AhpPage() {
     });
   }
 
-  function handleResetEqual() {
-    const n = kriteria.length;
-    const eq = Array.from({ length: n }, () => Array.from({ length: n }, () => 1));
-    setMatriks(eq);
-    showToast('Matriks direset menjadi sama penting (1) untuk semua pasangan.', 'info');
+  async function handleResetMatrix() {
+    setSubmitting(true);
+    try {
+      const res = await apiFetch('ahp.php', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'reset' }),
+      });
+      if (!res.success) {
+        showToast(res.message || 'Matriks AHP gagal dikosongkan.', 'error');
+        return;
+      }
+      setMatriks(Array.from({ length: kriteria.length }, (_, i) =>
+        Array.from({ length: kriteria.length }, (_, j) => (i === j ? 1 : null))
+      ));
+      setHasil(null);
+      setStatusTersimpan(res.data?.status || 'belum_diisi');
+      showToast(res.message || 'Matriks dan bobot AHP aktif berhasil direset.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Gagal mereset matriks AHP.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleLoadPreset() {
@@ -123,13 +150,12 @@ export default function AhpPage() {
     }
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
+  async function saveMatrix(matrix, successMessage = '') {
     setSubmitting(true);
     try {
       const res = await apiFetch('ahp.php', {
         method: 'POST',
-        body: JSON.stringify({ matriks }),
+        body: JSON.stringify({ matriks: matrix }),
       });
 
       if (res.data) {
@@ -138,15 +164,30 @@ export default function AhpPage() {
 
       if (res.success) {
         setStatusTersimpan('konsisten');
-        showToast(res.message, 'success');
+        showToast(successMessage || res.message, 'success');
+        return true;
       } else {
         showToast(res.message || 'Matriks tidak konsisten.', 'error', 6000);
+        return false;
       }
     } catch (err) {
       showToast(err.message, 'error');
+      return false;
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const incomplete = matriks.some((row, i) =>
+      row.some((value, j) => i < j && (value === null || value === '' || !Number.isFinite(Number(value))))
+    );
+    if (incomplete) {
+      showToast('Lengkapi semua perbandingan pada segitiga atas sebelum menghitung bobot AHP.', 'error', 6000);
+      return;
+    }
+    await saveMatrix(matriks);
   }
 
   if (loading) {
@@ -174,11 +215,11 @@ export default function AhpPage() {
           <button type="button" className="btn btn-secondary" onClick={handleLoadPreset}>
             <Wand2 size={15} /> Muat Preset Default
           </button>
-          <button type="button" className="btn btn-secondary" onClick={handleResetEqual}>
-            <RotateCcw size={15} /> Reset (= 1)
+          <button type="button" className="btn btn-secondary" onClick={handleResetMatrix} disabled={submitting}>
+            <RotateCcw size={15} /> Reset (Kosongkan)
           </button>
           {statusTersimpan === 'konsisten' && (
-            <Link to="/rekomendasi" className="btn btn-success">
+            <Link to="/rekomendasi" state={{ autoRun: true }} className="btn btn-success">
               <Sparkles size={15} /> Lanjut ke TOPSIS
             </Link>
           )}
@@ -189,8 +230,8 @@ export default function AhpPage() {
         <div className="alert alert-warning">
           <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <strong>Perhatian — Bobot Kedaluwarsa:</strong> Admin mengubah kriteria aktif. Silakan
-            hitung dan simpan ulang bobot AHP agar sesuai dengan {n} kriteria aktif saat ini.
+            <strong>Perhatian (Bobot Kedaluwarsa):</strong> matriks direset atau kriteria aktif berubah. Silakan
+            isi dan simpan ulang bobot AHP untuk {n} kriteria aktif saat ini.
           </div>
         </div>
       )}
@@ -268,7 +309,7 @@ export default function AhpPage() {
                         </span>
                       </td>
                       {kriteria.map((kj, j) => {
-                        const cellVal = matriks[i]?.[j] ?? 1;
+                        const cellVal = matriks[i]?.[j] ?? null;
                         if (i === j) {
                           return (
                             <td key={kj.id} className="ahp-cell-diag">
@@ -281,10 +322,11 @@ export default function AhpPage() {
                             <td key={kj.id}>
                               <select
                                 className="ahp-select"
-                                value={snapToSaaty(cellVal)}
+                                value={cellVal === null ? '' : snapToSaaty(cellVal)}
                                 onChange={(e) => handleCellChange(i, j, e.target.value)}
                                 aria-label={`Perbandingan ${ki.kode} terhadap ${kj.kode}`}
                               >
+                                <option value="">Pilih skala</option>
                                 {SAATY_OPTIONS.map((opt) => (
                                   <option key={opt.label} value={opt.value}>
                                     {opt.label}
@@ -296,7 +338,7 @@ export default function AhpPage() {
                         }
                         return (
                           <td key={kj.id} className="ahp-cell-lower">
-                            {formatNumber(cellVal, 4)}
+                            {cellVal === null ? '' : formatNumber(cellVal, 4)}
                           </td>
                         );
                       })}
@@ -341,8 +383,8 @@ export default function AhpPage() {
             <div style={{ flex: 1 }}>
               <strong>
                 {hasil.konsisten
-                  ? 'KONSISTEN (CR ≤ 0.10) — Bobot Prioritas Tersimpan!'
-                  : 'TIDAK KONSISTEN (CR > 0.10) — Bobot Ditolak & TOPSIS Diblokir!'}
+                  ? 'KONSISTEN (CR ≤ 0.10) (Bobot Prioritas Tersimpan!)'
+                  : 'TIDAK KONSISTEN (CR > 0.10) (Bobot Ditolak & TOPSIS Diblokir!)'}
               </strong>
               <div style={{ marginTop: 4 }}>
                 Nilai λ_max = <strong>{formatNumber(hasil.lambda_max, 6)}</strong> | CI ={' '}
@@ -352,7 +394,7 @@ export default function AhpPage() {
               </div>
             </div>
             {hasil.konsisten && (
-              <Link to="/rekomendasi" className="btn btn-sm btn-success">
+              <Link to="/rekomendasi" state={{ autoRun: true }} className="btn btn-sm btn-success">
                 <Sparkles size={14} /> Cari Rekomendasi
               </Link>
             )}

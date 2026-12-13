@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   Sparkles,
   Filter,
@@ -15,14 +15,16 @@ import { apiFetch, downloadCsv, formatNumber, formatRupiah } from '../../api';
 import { useToast } from '../../components/Toast';
 
 export default function TopsisPage() {
+  const location = useLocation();
+  const autoRunHandled = useRef(false);
   const [ahpInfo, setAhpInfo] = useState(null);
   const [merekList, setMerekList] = useState([]);
   const [loadingInit, setLoadingInit] = useState(true);
 
   // Filter opsional
-  const [maxHarga, setMaxHarga] = useState('10000000');
-  const [minRam, setMinRam] = useState('6');
-  const [minBaterai, setMinBaterai] = useState('4000');
+  const [maxHarga, setMaxHarga] = useState('');
+  const [minRam, setMinRam] = useState('');
+  const [minBaterai, setMinBaterai] = useState('');
   const [merek, setMerek] = useState('');
 
   const [processing, setProcessing] = useState(false);
@@ -41,6 +43,59 @@ export default function TopsisPage() {
         if (!mounted) return;
         if (ahpRes.success) setAhpInfo(ahpRes.data);
         if (hpRes.success) setMerekList(hpRes.data.merek_list || []);
+
+        if (location.state?.autoRun && !autoRunHandled.current) {
+          autoRunHandled.current = true;
+          const data = ahpRes.data;
+          const ready = data?.status === 'konsisten' && data.cr !== null && data.cr <= 0.1;
+          if (!ahpRes.success || !ready) {
+            setRequestError('Bobot AHP belum konsisten. Silakan periksa Pembobotan AHP sebelum mencari rekomendasi.');
+          } else {
+            const criteria = data.kriteria || data.bobot_kriteria || [];
+            const criterionId = (kind) => {
+              const item = criteria.find((criterion) => {
+                const label = `${criterion.nama || ''} ${criterion.satuan || ''}`.toLowerCase();
+                if (kind === 'harga') return label.includes('harga') || label.includes('rupiah');
+                if (kind === 'ram') return label.includes('ram');
+                return label.includes('baterai') || label.includes('mah');
+              });
+              return item?.kriteria_id || item?.id || null;
+            };
+            setLoadingInit(false);
+            setProcessing(true);
+            try {
+              const res = await apiFetch('topsis.php', {
+                method: 'POST',
+                body: JSON.stringify({
+                  max_harga: null,
+                  min_ram: null,
+                  min_baterai: null,
+                  merek: null,
+                  filter_kriteria_ids: {
+                    harga: criterionId('harga'),
+                    ram: criterionId('ram'),
+                    baterai: criterionId('baterai'),
+                  },
+                }),
+              });
+              if (!res.success) {
+                const message = res.message || 'Gagal menjalankan perhitungan TOPSIS.';
+                setRequestError(message);
+                showToast(message, 'error', 5500);
+              } else {
+                setResult(res.data);
+                setRequestError('');
+                showToast(res.message || 'Rekomendasi berhasil dihitung.', 'success');
+              }
+            } catch (err) {
+              const message = err?.message || 'Terjadi kesalahan saat menghubungi API TOPSIS.';
+              setRequestError(message);
+              showToast(message, 'error');
+            } finally {
+              if (mounted) setProcessing(false);
+            }
+          }
+        }
       } catch (err) {
         if (mounted) showToast(err.message, 'error');
       } finally {
@@ -51,7 +106,7 @@ export default function TopsisPage() {
     return () => {
       mounted = false;
     };
-  }, [showToast]);
+  }, [location.state, showToast]);
 
   const isAhpReady =
     ahpInfo && ahpInfo.status === 'konsisten' && ahpInfo.cr !== null && ahpInfo.cr <= 0.1;
@@ -175,7 +230,7 @@ export default function TopsisPage() {
           <div style={{ flex: 1 }}>
             <strong>Proses TOPSIS Diblokir!</strong>{' '}
             {ahpInfo?.status === 'kedaluwarsa'
-              ? 'Bobot AHP Anda kedaluwarsa karena kriteria aktif telah diubah oleh Admin.'
+              ? 'Bobot AHP belum aktif karena matriks direset atau kriteria aktif berubah. Hitung ulang bobot AHP terlebih dahulu.'
               : ahpInfo?.status === 'tidak_konsisten'
               ? 'Nilai Consistency Ratio (CR) Anda melebihi 0.10 (Tidak Konsisten).'
               : 'Anda belum menghitung dan menyimpan bobot prioritas AHP.'}{' '}

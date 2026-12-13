@@ -84,7 +84,7 @@ export default function UserDashboard({ user }) {
                 : 'Bobot AHP Belum Siap.'}
             </strong>{' '}
             {kpi.ahp_status === 'kedaluwarsa'
-              ? 'Admin mengubah kriteria aktif sehingga bobot lama tidak berlaku lagi. Silakan hitung ulang di menu Pembobotan AHP.'
+              ? 'Matriks AHP direset atau kriteria aktif berubah sehingga bobot lama tidak berlaku. Silakan hitung ulang di menu Pembobotan AHP.'
               : 'Lengkapi perbandingan berpasangan pada menu Pembobotan AHP hingga CR <= 0.10 sebelum menjalankan rekomendasi TOPSIS.'}{' '}
             <Link to="/ahp" style={{ fontWeight: 700 }}>
               Buka Pembobotan AHP →

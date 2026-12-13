@@ -8,6 +8,7 @@
 require_once __DIR__ . '/../config/cors.php';
 require_once __DIR__ . '/../config/koneksi.php';
 require_once __DIR__ . '/../config/auth_helper.php';
+require_once __DIR__ . '/../helpers/ahp_math.php';
 require_once __DIR__ . '/../helpers/topsis_math.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
@@ -246,11 +247,68 @@ if ($method === 'POST') {
     }
     $stmtB->close();
 
+    // DECIMAL(10,6) stores display weights rounded to six places. Rebuild the
+    // unrounded priority vector from the saved Saaty matrix for TOPSIS so the
+    // calculation matches the AHP result and the workbook precision.
+    if (count($bobotMap) === count($kriteriaList)) {
+        $criterionIds = array_map(static fn(array $criterion): int => (int)$criterion['id'], $kriteriaList);
+        $idToIndex = array_flip($criterionIds);
+        $matrixSize = count($criterionIds);
+        $pairwise = array_fill(0, $matrixSize, array_fill(0, $matrixSize, 1.0));
+        $idList = implode(',', $criterionIds);
+        $pairResult = $conn->query("SELECT kriteria_i, kriteria_j, nilai FROM ahp_perbandingan WHERE user_id = ? AND kriteria_i IN ({$idList}) AND kriteria_j IN ({$idList})", [$uid]);
+        $pairCount = 0;
+        while ($pair = $pairResult->fetch_assoc()) {
+            $i = $idToIndex[(int)$pair['kriteria_i']] ?? null;
+            $j = $idToIndex[(int)$pair['kriteria_j']] ?? null;
+            if ($i === null || $j === null) continue;
+            $pairwise[$i][$j] = (float)$pair['nilai'];
+            $pairCount++;
+        }
+
+        if ($pairCount === $matrixSize * $matrixSize) {
+            $saatyScale = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0,
+                1/2, 1/3, 1/4, 1/5, 1/6, 1/7, 1/8, 1/9];
+            for ($i = 0; $i < $matrixSize; $i++) {
+                $pairwise[$i][$i] = 1.0;
+                for ($j = $i + 1; $j < $matrixSize; $j++) {
+                    $stored = $pairwise[$i][$j];
+                    $nearest = $stored;
+                    $smallestDifference = INF;
+                    foreach ($saatyScale as $allowed) {
+                        $difference = abs($stored - $allowed);
+                        if ($difference < $smallestDifference) {
+                            $smallestDifference = $difference;
+                            $nearest = $allowed;
+                        }
+                    }
+                    $pairwise[$i][$j] = $nearest;
+                    $pairwise[$j][$i] = 1.0 / $nearest;
+                }
+            }
+
+            try {
+                $preciseAhp = hitungAHP($pairwise);
+                if (!$preciseAhp['konsisten']) {
+                    sendJson(false, 'Matriks AHP tersimpan tidak konsisten. Hitung ulang bobot AHP sebelum menjalankan TOPSIS.', ['alasan' => 'tidak_konsisten'], 422);
+                }
+                foreach ($kriteriaList as $index => $criterion) {
+                    $bobotMap[(int)$criterion['id']] = $preciseAhp['bobot'][$index];
+                }
+                $ahpCr = $preciseAhp['cr'];
+                $ahpCi = $preciseAhp['ci'];
+                $ahpLambda = $preciseAhp['lambda_max'];
+            } catch (InvalidArgumentException $e) {
+                sendJson(false, 'Matriks AHP tersimpan tidak valid: ' . $e->getMessage(), ['alasan' => 'matriks_ahp_tidak_valid'], 422);
+            }
+        }
+    }
+
     if (count($bobotMap) === 0) {
         sendJson(false, 'Anda belum mengisi pembobotan AHP. Silakan lakukan perbandingan kriteria AHP terlebih dahulu hingga CR <= 0.10.', ['alasan' => 'belum_diisi'], 422);
     }
     if ($hasKedaluwarsa || count($bobotMap) !== count($kriteriaList)) {
-        sendJson(false, 'Bobot AHP Anda sudah kedaluwarsa karena Admin mengubah kriteria aktif. Silakan hitung ulang bobot AHP terlebih dahulu.', ['alasan' => 'kedaluwarsa'], 422);
+        sendJson(false, 'Bobot AHP belum aktif karena matriks direset atau kriteria aktif berubah. Silakan hitung ulang bobot AHP terlebih dahulu.', ['alasan' => 'kedaluwarsa'], 422);
     }
     if ($hasTidakKonsisten || $ahpStatus !== 'konsisten') {
         sendJson(false, 'Bobot AHP Anda belum konsisten (CR > 0.10). Proses TOPSIS diblokir sampai CR <= 0.10.', ['alasan' => 'tidak_konsisten'], 422);
@@ -272,81 +330,64 @@ if ($method === 'POST') {
         'merek' => $merek !== '' ? $merek : null,
     ];
 
-    // 4. Ambil seluruh smartphone aktif beserta matriks nilainya
-    $sqlAlt = "SELECT id, kode, merek, model, chipset, tahun_rilis FROM alternatif WHERE status_aktif = 1";
-    $altParams = [];
-    if ($merek !== '') {
-        $sqlAlt .= ' AND LOWER(merek) = LOWER(?)';
-        $altParams[] = $merek;
+    // 4. Gunakan 50 alternatif acuan SPS yang dipetakan aditif ke inventaris.
+    // Semua alternatif tetap tersimpan/terlihat di katalog; hanya populasi hitung
+    // TOPSIS yang mengikuti lembar perhitungan manual.
+    $referenceTableResult = $conn->query("SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sps_reference_topsis'");
+    if ((int)($referenceTableResult->fetch_assoc()['c'] ?? 0) !== 1) {
+        sendJson(false, 'Tabel acuan SPS belum tersedia. Jalankan migrasi 006 dan scripts/sync_sps_reference.php.', ['alasan' => 'migrasi_sps_belum_dijalankan'], 503);
     }
-    $sqlAlt .= " ORDER BY CAST(SUBSTRING(kode, 2) AS UNSIGNED) ASC, id ASC";
+    $referenceCountResult = $conn->query("SELECT COUNT(*) AS c FROM sps_reference_topsis");
+    $referenceCount = (int)($referenceCountResult->fetch_assoc()['c'] ?? 0);
+    if ($referenceCount !== 50) {
+        sendJson(false, 'Data acuan SPS belum lengkap. Jalankan migrasi 006 dan scripts/sync_sps_reference.php.', ['alasan' => 'referensi_sps_tidak_lengkap'], 503);
+    }
 
-    $resAlt = $conn->query($sqlAlt, $altParams);
+    $activeCriterionCodes = array_map(static fn(array $criterion): string => strtoupper((string)$criterion['kode']), $kriteriaList);
+    sort($activeCriterionCodes);
+    if ($activeCriterionCodes !== ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']) {
+        sendJson(false, 'Acuan SPS hanya berlaku untuk kriteria aktif C1 sampai C6.', ['alasan' => 'kriteria_tidak_sesuai_sps'], 422);
+    }
+
+    $sqlAlt = "SELECT a.id, r.kode_sps AS kode, a.kode AS kode_database, r.merek_sps AS merek, r.model_sps AS model,
+                      a.chipset, a.tahun_rilis, r.c1_harga, r.c2_ram, r.c3_baterai, r.c4_kamera, r.c5_prosesor, r.c6_berat
+               FROM sps_reference_topsis r
+               JOIN alternatif a ON a.id = r.alternatif_id AND a.status_aktif = 1";
+    $sqlAlt .= " ORDER BY CAST(SUBSTRING(r.kode_sps, 2) AS UNSIGNED) ASC, a.id ASC";
+
+    $resAlt = $conn->query($sqlAlt);
     $candidates = [];
     $ids = [];
     while ($ra = $resAlt->fetch_assoc()) {
         $aid = (int)$ra['id'];
         $ra['id'] = $aid;
         $ra['tahun_rilis'] = (int)$ra['tahun_rilis'];
+        $referenceByCode = [
+            'C1' => (float)$ra['c1_harga'],
+            'C2' => (float)$ra['c2_ram'],
+            'C3' => (float)$ra['c3_baterai'],
+            'C4' => (float)$ra['c4_kamera'],
+            'C5' => (float)$ra['c5_prosesor'],
+            'C6' => (float)$ra['c6_berat'],
+        ];
         $ra['nilai'] = [];
         $ra['nilai_by_id'] = [];
+        foreach ($kriteriaList as $criterion) {
+            $criterionCode = strtoupper((string)$criterion['kode']);
+            $value = $referenceByCode[$criterionCode] ?? null;
+            if ($value === null || $value <= 0) {
+                sendJson(false, "Nilai acuan SPS {$criterionCode} untuk {$ra['merek']} {$ra['model']} tidak valid.", ['alasan' => 'nilai_referensi_tidak_valid'], 503);
+            }
+            $criterionId = (int)$criterion['id'];
+            $ra['nilai'][$criterionId] = $value;
+            $ra['nilai_by_id'][$criterionId] = $value;
+        }
+        unset($ra['c1_harga'], $ra['c2_ram'], $ra['c3_baterai'], $ra['c4_kamera'], $ra['c5_prosesor'], $ra['c6_berat']);
         $candidates[$aid] = $ra;
         $ids[] = $aid;
     }
-
-    if (count($ids) > 0) {
-        $idList = implode(',', $ids);
-        $resP = $conn->query("
-            SELECT pn.alternatif_id, pn.kriteria_id, pn.nilai
-            FROM penilaian pn
-            JOIN kriteria k ON k.id = pn.kriteria_id
-            WHERE pn.alternatif_id IN ({$idList})
-        ");
-        while ($rp = $resP->fetch_assoc()) {
-            $aid = (int)$rp['alternatif_id'];
-            $kid = (int)$rp['kriteria_id'];
-            if (isset($candidates[$aid])) {
-                $candidates[$aid]['nilai'][$kid] = (float)$rp['nilai'];
-                $candidates[$aid]['nilai_by_id'][$kid] = (float)$rp['nilai'];
-            }
-        }
-    }
-
-    // Beri diagnosis spesifik bila suatu kriteria aktif belum memiliki nilai
-    // alternatif sama sekali. TOPSIS tidak dapat menghitung matriks keputusan
-    // lengkap dalam kondisi ini, sehingga jangan membalas dengan error filter
-    // kosong yang menyesatkan.
-    $criteriaWithoutValues = [];
-    $resMissingCriteria = $conn->query("
-        SELECT k.id, k.kode, k.nama
-        FROM kriteria k
-        WHERE k.status_aktif = 1
-          AND NOT EXISTS (
-              SELECT 1
-              FROM penilaian pn
-              JOIN alternatif a ON a.id = pn.alternatif_id AND a.status_aktif = 1
-              WHERE pn.kriteria_id = k.id
-          )
-        ORDER BY k.id ASC
-    ");
-    while ($missingCriterion = $resMissingCriteria->fetch_assoc()) {
-        $criteriaWithoutValues[] = [
-            'id' => (int)$missingCriterion['id'],
-            'kode' => $missingCriterion['kode'],
-            'nama' => $missingCriterion['nama'],
-        ];
-    }
-    if (count($criteriaWithoutValues) > 0) {
-        $labels = array_map(
-            static fn(array $criterion): string => $criterion['kode'] . ' ' . $criterion['nama'],
-            $criteriaWithoutValues
-        );
-        sendJson(
-            false,
-            'TOPSIS belum dapat dihitung karena belum ada nilai smartphone untuk kriteria aktif: ' . implode(', ', $labels) . '. Minta Admin melengkapi Nilai Alternatif untuk kriteria tersebut.',
-            ['alasan' => 'nilai_kriteria_kosong', 'kriteria' => $criteriaWithoutValues],
-            422
-        );
+    if (count($ids) !== 50) {
+        sendJson(false, 'Sebagian alternatif acuan SPS tidak aktif atau tidak ditemukan.', ['jumlah_ditemukan' => count($ids)], 503);
     }
 
     // Terapkan filter spesifikasi & kelengkapan nilai kriteria aktif
@@ -361,6 +402,8 @@ if ($method === 'POST') {
             }
         }
         if (!$complete) continue;
+
+        if ($merek !== '' && strcasecmp((string)$cand['merek'], $merek) !== 0) continue;
 
         $harga = $filterCriterionIds['harga'] ? ($cand['nilai_by_id'][$filterCriterionIds['harga']] ?? null) : null;
         $ram = $filterCriterionIds['ram'] ? ($cand['nilai_by_id'][$filterCriterionIds['ram']] ?? null) : null;
@@ -407,6 +450,25 @@ if ($method === 'POST') {
     $bobotJson = json_encode($bobotSnapshotObj, JSON_UNESCAPED_UNICODE);
     $jumlahAlt = count($filtered);
 
+    $snapshotColumnResult = $conn->query("SELECT COUNT(*) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'hasil_ranking' AND column_name = 'snapshot_json'");
+    $hasSnapshotColumn = (int)($snapshotColumnResult->fetch_assoc()['c'] ?? 0) > 0;
+    if (!$hasSnapshotColumn) {
+        sendJson(false, 'Riwayat belum mendukung snapshot nilai. Jalankan migrasi 004 sebelum TOPSIS.', null, 503);
+    }
+    $snapshotByAlternativeId = [];
+    foreach ($filtered as $candidate) {
+        $snapshotByAlternativeId[(int)$candidate['id']] = [
+            'kode' => $candidate['kode'],
+            'kode_database' => $candidate['kode_database'],
+            'merek' => $candidate['merek'],
+            'model' => $candidate['model'],
+            'chipset' => $candidate['chipset'],
+            'tahun_rilis' => $candidate['tahun_rilis'],
+            'status_aktif' => 1,
+            'nilai' => $candidate['nilai'],
+        ];
+    }
+
     // 6. Simpan ke tabel perhitungan & hasil_ranking
     $conn->begin_transaction();
     try {
@@ -416,14 +478,15 @@ if ($method === 'POST') {
         $perhitunganId = (int)$stmtH->insert_id;
         $stmtH->close();
 
-        $stmtR = $conn->prepare("INSERT INTO hasil_ranking (perhitungan_id, alternatif_id, d_plus, d_minus, nilai_v, peringkat) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmtR = $conn->prepare("INSERT INTO hasil_ranking (perhitungan_id, alternatif_id, d_plus, d_minus, nilai_v, peringkat, snapshot_json) VALUES (?, ?, ?, ?, ?, ?, ?)");
         foreach ($hasilTopsis['ranking'] as $item) {
             $aid = $item['alternatif_id'];
             $dp = $item['d_plus'];
             $dm = $item['d_minus'];
             $nv = $item['nilai_v'];
             $rk = $item['peringkat'];
-            $stmtR->bind_param('iidddi', $perhitunganId, $aid, $dp, $dm, $nv, $rk);
+            $snapshotJson = json_encode($snapshotByAlternativeId[$aid] ?? [], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $stmtR->bind_param('iidddis', $perhitunganId, $aid, $dp, $dm, $nv, $rk, $snapshotJson);
             $stmtR->execute();
         }
         $stmtR->close();

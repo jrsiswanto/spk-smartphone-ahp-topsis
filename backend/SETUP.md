@@ -4,6 +4,10 @@ The API connects with PDO. XAMPP defaults are `localhost:3306`, database `db_spk
 
 Apply additive schema changes to an existing database by running the files under `backend/migrations/` in numeric order. Do not re-import `database.sql` into a database with data: that initial-install script drops and recreates the project tables.
 
+To reproduce the manual AHP–TOPSIS workbook while retaining the full smartphone inventory, apply migration `006_sps_reference_topsis.sql` and run `php scripts/sync_sps_reference.php`. TOPSIS then ranks the 50 workbook reference models; catalog and Admin continue to use the complete active inventory. The reference CSV is `data/sps_reference_50.csv`.
+
+For an existing user account to use the workbook's pairwise matrix and weights, run `php scripts/align_sps_ahp_weights.php --email=user@example.com --apply` with that account's email. This replaces only that user's active C1–C6 AHP inputs and leaves archived criteria and calculation history intact.
+
 Password recovery stores only a SHA-256 token hash, expires after 30 minutes, and accepts the token once. Registration verification uses a separate token table and token namespace, expires after 24 hours, and holds new accounts inactive until activated. Configure these environment variables for Apache and restart it:
 
 - `SPK_MAIL_ENABLED=1`
