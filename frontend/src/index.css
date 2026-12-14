@@ -951,7 +951,8 @@ table.data-table tr.row-highlight {
   background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #1d4ed8 100%);
 }
 
-.auth-login-wrapper {
+.auth-login-wrapper,
+.auth-register-wrapper {
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -961,7 +962,8 @@ table.data-table tr.row-highlight {
     linear-gradient(145deg, #0b1424 0%, #08111f 55%, #101c32 100%);
 }
 
-.auth-login-wrapper::before {
+.auth-login-wrapper::before,
+.auth-register-wrapper::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -975,7 +977,8 @@ table.data-table tr.row-highlight {
   pointer-events: none;
 }
 
-.auth-login-wrapper::after {
+.auth-login-wrapper::after,
+.auth-register-wrapper::after {
   content: '';
   position: absolute;
   z-index: -1;

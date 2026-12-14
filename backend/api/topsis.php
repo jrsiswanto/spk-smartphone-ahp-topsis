@@ -13,6 +13,23 @@ require_once __DIR__ . '/../helpers/topsis_math.php';
 
 $method = $_SERVER['REQUEST_METHOD'];
 
+function daftarProfilBobotTOPSIS(): array {
+    return [
+        'gamer' => ['label' => 'Gamer', 'weights' => ['C1'=>0.10, 'C2'=>0.20, 'C3'=>0.15, 'C4'=>0.05, 'C5'=>0.45, 'C6'=>0.05]],
+        'fotografer' => ['label' => 'Fotografer', 'weights' => ['C1'=>0.15, 'C2'=>0.10, 'C3'=>0.15, 'C4'=>0.45, 'C5'=>0.10, 'C6'=>0.05]],
+        'hemat' => ['label' => 'Hemat', 'weights' => ['C1'=>0.50, 'C2'=>0.10, 'C3'=>0.15, 'C4'=>0.05, 'C5'=>0.15, 'C6'=>0.05]],
+    ];
+}
+
+if ($method === 'GET' && ($_GET['action'] ?? '') === 'weight_profiles') {
+    getAuthUser($conn);
+    $profiles = [];
+    foreach (daftarProfilBobotTOPSIS() as $id => $profile) {
+        $profiles[] = ['id' => $id] + $profile;
+    }
+    sendJson(true, 'Profil bobot TOPSIS berhasil dimuat.', ['profiles' => $profiles]);
+}
+
 if ($method === 'GET') {
     $user = getAuthUser($conn);
     $id = (int)($_GET['id'] ?? 0);
@@ -166,6 +183,8 @@ if ($method === 'GET') {
             'email_user' => $header['email_user'],
             'tanggal' => $header['tanggal'],
             'filter' => $filterData,
+            'mode_bobot' => $bobotSnapshot['mode_bobot'] ?? 'ahp',
+            'profil_bobot' => $bobotSnapshot['profil_bobot'] ?? null,
             'jumlah_alternatif' => (int)$header['jumlah_alternatif'],
             'cr' => $crSnapshot,
         ],
@@ -178,6 +197,11 @@ if ($method === 'POST') {
     $user = requirePengguna($conn);
     $uid = (int)$user['id'];
     $body = getJsonBody();
+    $profileId = strtolower(trim((string)($body['profil_bobot'] ?? 'ahp')));
+    $availableProfiles = daftarProfilBobotTOPSIS();
+    if ($profileId !== 'ahp' && !isset($availableProfiles[$profileId])) {
+        sendJson(false, 'Profil bobot tidak dikenal. Pilih AHP Aktif, Gamer, Fotografer, atau Hemat.', null, 422);
+    }
 
     // 1. Ambil kriteria aktif
     $resK = $conn->query("SELECT id, kode, nama, jenis, satuan FROM kriteria WHERE status_aktif = 1 ORDER BY id ASC");
@@ -250,7 +274,7 @@ if ($method === 'POST') {
     // DECIMAL(10,6) stores display weights rounded to six places. Rebuild the
     // unrounded priority vector from the saved Saaty matrix for TOPSIS so the
     // calculation matches the AHP result and the workbook precision.
-    if (count($bobotMap) === count($kriteriaList)) {
+    if ($profileId === 'ahp' && count($bobotMap) === count($kriteriaList)) {
         $criterionIds = array_map(static fn(array $criterion): int => (int)$criterion['id'], $kriteriaList);
         $idToIndex = array_flip($criterionIds);
         $matrixSize = count($criterionIds);
@@ -289,29 +313,52 @@ if ($method === 'POST') {
 
             try {
                 $preciseAhp = hitungAHP($pairwise);
-                if (!$preciseAhp['konsisten']) {
+                if (!$preciseAhp['konsisten'] && $profileId === 'ahp') {
                     sendJson(false, 'Matriks AHP tersimpan tidak konsisten. Hitung ulang bobot AHP sebelum menjalankan TOPSIS.', ['alasan' => 'tidak_konsisten'], 422);
                 }
-                foreach ($kriteriaList as $index => $criterion) {
-                    $bobotMap[(int)$criterion['id']] = $preciseAhp['bobot'][$index];
+                if ($preciseAhp['konsisten']) {
+                    foreach ($kriteriaList as $index => $criterion) {
+                        $bobotMap[(int)$criterion['id']] = $preciseAhp['bobot'][$index];
+                    }
+                    $ahpCr = $preciseAhp['cr'];
+                    $ahpCi = $preciseAhp['ci'];
+                    $ahpLambda = $preciseAhp['lambda_max'];
                 }
-                $ahpCr = $preciseAhp['cr'];
-                $ahpCi = $preciseAhp['ci'];
-                $ahpLambda = $preciseAhp['lambda_max'];
             } catch (InvalidArgumentException $e) {
-                sendJson(false, 'Matriks AHP tersimpan tidak valid: ' . $e->getMessage(), ['alasan' => 'matriks_ahp_tidak_valid'], 422);
+                if ($profileId === 'ahp') {
+                    sendJson(false, 'Matriks AHP tersimpan tidak valid: ' . $e->getMessage(), ['alasan' => 'matriks_ahp_tidak_valid'], 422);
+                }
             }
         }
     }
 
-    if (count($bobotMap) === 0) {
-        sendJson(false, 'Anda belum mengisi pembobotan AHP. Silakan lakukan perbandingan kriteria AHP terlebih dahulu hingga CR <= 0.10.', ['alasan' => 'belum_diisi'], 422);
-    }
-    if ($hasKedaluwarsa || count($bobotMap) !== count($kriteriaList)) {
-        sendJson(false, 'Bobot AHP belum aktif karena matriks direset atau kriteria aktif berubah. Silakan hitung ulang bobot AHP terlebih dahulu.', ['alasan' => 'kedaluwarsa'], 422);
-    }
-    if ($hasTidakKonsisten || $ahpStatus !== 'konsisten') {
-        sendJson(false, 'Bobot AHP Anda belum konsisten (CR > 0.10). Proses TOPSIS diblokir sampai CR <= 0.10.', ['alasan' => 'tidak_konsisten'], 422);
+    $profileLabel = null;
+    if ($profileId === 'ahp') {
+        if (count($bobotMap) === 0) {
+            sendJson(false, 'Anda belum mengisi pembobotan AHP. Silakan lakukan perbandingan kriteria AHP terlebih dahulu hingga CR <= 0.10.', ['alasan' => 'belum_diisi'], 422);
+        }
+        if ($hasKedaluwarsa || count($bobotMap) !== count($kriteriaList)) {
+            sendJson(false, 'Bobot AHP belum aktif karena matriks direset atau kriteria aktif berubah. Silakan hitung ulang bobot AHP terlebih dahulu.', ['alasan' => 'kedaluwarsa'], 422);
+        }
+        if ($hasTidakKonsisten || $ahpStatus !== 'konsisten') {
+            sendJson(false, 'Bobot AHP Anda belum konsisten (CR > 0.10). Proses TOPSIS diblokir sampai CR <= 0.10.', ['alasan' => 'tidak_konsisten'], 422);
+        }
+    } else {
+        $profile = $availableProfiles[$profileId];
+        $activeCriterionCodes = array_map(static fn(array $criterion): string => strtoupper((string)$criterion['kode']), $kriteriaList);
+        sort($activeCriterionCodes);
+        if ($activeCriterionCodes !== ['C1', 'C2', 'C3', 'C4', 'C5', 'C6']) {
+            sendJson(false, 'Profil bobot skenario hanya berlaku saat kriteria aktif adalah C1 sampai C6.', ['alasan' => 'kriteria_tidak_sesuai_profil'], 422);
+        }
+        foreach ($kriteriaList as $criterion) {
+            $code = strtoupper((string)$criterion['kode']);
+            $bobotMap[(int)$criterion['id']] = (float)$profile['weights'][$code];
+        }
+        if (abs(array_sum($bobotMap) - 1.0) > 1e-9) {
+            sendJson(false, 'Total bobot profil harus sama dengan 1.00.', ['alasan' => 'total_bobot_profil_tidak_valid'], 422);
+        }
+        $profileLabel = $profile['label'];
+        $ahpCr = $ahpCi = $ahpLambda = null;
     }
 
     // 3. Baca filter opsional dari pengguna
@@ -440,6 +487,8 @@ if ($method === 'POST') {
         ];
     }
     $bobotSnapshotObj = [
+        'mode_bobot' => $profileId === 'ahp' ? 'ahp' : 'profil',
+        'profil_bobot' => $profileLabel,
         'cr' => $ahpCr,
         'ci' => $ahpCi,
         'lambda_max' => $ahpLambda,
@@ -514,6 +563,8 @@ if ($method === 'POST') {
         'perhitungan_id' => $perhitunganId,
         'tanggal' => $tanggal,
         'filter' => $filterPayload,
+            'mode_bobot' => $profileId === 'ahp' ? 'ahp' : 'profil',
+            'profil_bobot' => $profileLabel,
         'bobot_info' => $bobotSnapshotObj,
         'hasil' => $hasilTopsis,
     ]);

@@ -294,7 +294,7 @@ if ($method === 'POST') {
             if ($kidInt <= 0) {
                 sendJson(false, 'ID kriteria tidak valid.', null, 400);
             }
-            $pair = $conn->prepare('SELECT a.id AS alternatif_id, k.id AS kriteria_id, k.nama, k.satuan FROM alternatif a JOIN kriteria k ON k.status_aktif = 1 WHERE a.id = ? AND a.status_aktif = 1 AND k.id = ? LIMIT 1');
+            $pair = $conn->prepare('SELECT a.id AS alternatif_id, k.id AS kriteria_id, k.kode, k.nama, k.satuan FROM alternatif a JOIN kriteria k ON k.status_aktif = 1 WHERE a.id = ? AND a.status_aktif = 1 AND k.id = ? LIMIT 1');
             $pair->bind_param('ii', $aid, $kidInt);
             $pair->execute();
             $criterion = $pair->get_result()->fetch_assoc();
@@ -304,9 +304,15 @@ if ($method === 'POST') {
                 $reason = validateCriterionValue($val, $criterion);
                 if ($reason) sendJson(false, "Nilai {$criterion['nama']} {$reason}.", null, 400);
             }
-            $operations[] = ['aid'=>$aid,'kid'=>$kidInt,'value'=>($val === '' || $val === null) ? null : (float)$val];
+            $operations[] = ['aid'=>$aid,'kid'=>$kidInt,'code'=>(string)$criterion['kode'],'value'=>($val === '' || $val === null) ? null : (float)$val];
         }
     }
+    $spsTableResult = $conn->query("SELECT COUNT(*) AS c FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sps_reference_topsis'");
+    $hasSpsReference = (int)($spsTableResult->fetch_assoc()['c'] ?? 0) === 1;
+    $spsColumnByCode = [
+        'C1' => 'c1_harga', 'C2' => 'c2_ram', 'C3' => 'c3_baterai',
+        'C4' => 'c4_kamera', 'C5' => 'c5_prosesor', 'C6' => 'c6_berat',
+    ];
     $conn->begin_transaction();
     try {
         foreach ($operations as $op) {
@@ -319,6 +325,15 @@ if ($method === 'POST') {
             }
             if (!$stmt->execute()) throw new RuntimeException($stmt->error);
             $stmt->close();
+            // Keep the SPS calculation snapshot in sync only for criteria actually edited.
+            // This preserves the workbook baseline for untouched fields (notably processor).
+            if ($hasSpsReference && $op['value'] !== null && isset($spsColumnByCode[$op['code']])) {
+                $column = $spsColumnByCode[$op['code']];
+                $stmtSps = $conn->prepare("UPDATE sps_reference_topsis SET `{$column}` = ? WHERE alternatif_id = ?");
+                $stmtSps->bind_param('di', $op['value'], $op['aid']);
+                if (!$stmtSps->execute()) throw new RuntimeException($stmtSps->error);
+                $stmtSps->close();
+            }
         }
         $conn->commit();
     } catch (Throwable $e) {

@@ -75,14 +75,24 @@ export default function NilaiAdmin() {
     }));
   }
 
+  function activeEditedValues(valueMap) {
+    return Object.fromEntries(
+      kriteria
+        .filter((criterion) => Object.prototype.hasOwnProperty.call(valueMap || {}, criterion.id))
+        .map((criterion) => [criterion.id, valueMap[criterion.id]])
+    );
+  }
+
   async function saveRow(row) {
+    const nilaiAktifDiubah = activeEditedValues(edited[row.id]);
+    if (Object.keys(nilaiAktifDiubah).length === 0) return;
     setSavingId(row.id);
     try {
       const res = await apiFetch('nilai.php', {
         method: 'POST',
         body: JSON.stringify({
           alternatif_id: row.id,
-          nilai: row.nilai,
+          nilai: nilaiAktifDiubah,
         }),
       });
       if (!res.success) {
@@ -109,8 +119,9 @@ export default function NilaiAdmin() {
     try {
       const items = ids.map((id) => ({
         alternatif_id: Number(id),
-        nilai: edited[id],
-      }));
+        nilai: activeEditedValues(edited[id]),
+      })).filter((item) => Object.keys(item.nilai).length > 0);
+      if (items.length === 0) return;
       const res = await apiFetch('nilai.php', {
         method: 'POST',
         body: JSON.stringify({ items }),

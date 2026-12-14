@@ -80,6 +80,12 @@ export default function LangkahPage({ user }) {
             Pengguna: <strong>{perhitungan.nama_user}</strong> • Tanggal:{' '}
             <strong>{formatTanggal(perhitungan.tanggal)}</strong> • Kandidat:{' '}
             <strong>{perhitungan.jumlah_alternatif} smartphone</strong>
+            {perhitungan.profil_bobot && (
+              <>
+                {' '}
+                | Profil bobot: <strong>{perhitungan.profil_bobot}</strong>
+              </>
+            )}
             {perhitungan.cr !== null && (
               <>
                 {' '}
@@ -102,7 +108,7 @@ export default function LangkahPage({ user }) {
       <div className="card">
         <div className="card-header">
           <h3>
-            <FileSpreadsheet size={16} /> Parameter Filter &amp; Bobot AHP yang Digunakan
+            <FileSpreadsheet size={16} /> Parameter Filter &amp; Bobot yang Digunakan
           </h3>
         </div>
         <div className="card-body">

@@ -19,6 +19,8 @@ export default function TopsisPage() {
   const autoRunHandled = useRef(false);
   const [ahpInfo, setAhpInfo] = useState(null);
   const [merekList, setMerekList] = useState([]);
+  const [weightProfiles, setWeightProfiles] = useState([]);
+  const [weightProfileId, setWeightProfileId] = useState('ahp');
   const [loadingInit, setLoadingInit] = useState(true);
 
   // Filter opsional
@@ -43,6 +45,12 @@ export default function TopsisPage() {
         if (!mounted) return;
         if (ahpRes.success) setAhpInfo(ahpRes.data);
         if (hpRes.success) setMerekList(hpRes.data.merek_list || []);
+        try {
+          const profileRes = await apiFetch('topsis.php?action=weight_profiles');
+          if (mounted && profileRes.success) setWeightProfiles(profileRes.data.profiles || []);
+        } catch (profileError) {
+          if (mounted) showToast(profileError.message || 'Profil bobot gagal dimuat.', 'error');
+        }
 
         if (location.state?.autoRun && !autoRunHandled.current) {
           autoRunHandled.current = true;
@@ -110,6 +118,16 @@ export default function TopsisPage() {
 
   const isAhpReady =
     ahpInfo && ahpInfo.status === 'konsisten' && ahpInfo.cr !== null && ahpInfo.cr <= 0.1;
+  const selectedWeightProfile = weightProfiles.find((profile) => profile.id === weightProfileId);
+  const canRunTopsis = weightProfileId === 'ahp' ? isAhpReady : Boolean(selectedWeightProfile);
+  const displayedWeights = weightProfileId === 'ahp'
+    ? (ahpInfo?.bobot_kriteria || [])
+    : (ahpInfo?.kriteria || []).map((criterion) => ({
+        kriteria_id: criterion.kriteria_id || criterion.id,
+        kode: criterion.kode,
+        nama: criterion.nama,
+        bobot: selectedWeightProfile?.weights?.[criterion.kode],
+      })).filter((criterion) => Number.isFinite(Number(criterion.bobot)));
 
   const filterCriterionId = (kind) => {
     const criteria = ahpInfo?.kriteria || ahpInfo?.bobot_kriteria || [];
@@ -136,8 +154,10 @@ export default function TopsisPage() {
   async function handleProses(e) {
     e.preventDefault();
     setRequestError('');
-    if (!isAhpReady) {
-      showToast('Bobot AHP Anda belum konsisten. Silakan selesaikan pembobotan AHP terlebih dahulu.', 'error');
+    if (!canRunTopsis) {
+      showToast(weightProfileId === 'ahp'
+        ? 'Bobot AHP Anda belum konsisten. Silakan selesaikan pembobotan AHP terlebih dahulu.'
+        : 'Profil bobot belum tersedia. Muat ulang halaman lalu coba kembali.', 'error');
       return;
     }
 
@@ -148,6 +168,7 @@ export default function TopsisPage() {
         min_ram: minRam !== '' ? Number(minRam) : null,
         min_baterai: minBaterai !== '' ? Number(minBaterai) : null,
         merek: merek || null,
+        profil_bobot: weightProfileId,
         filter_kriteria_ids: { harga: filterCriterionId('harga'), ram: filterCriterionId('ram'), baterai: filterCriterionId('baterai') },
       };
       const res = await apiFetch('topsis.php', {
@@ -224,7 +245,7 @@ export default function TopsisPage() {
       </div>
 
       {/* Peringatan Blokir jika AHP belum konsisten */}
-      {!isAhpReady && (
+      {!canRunTopsis && (
         <div className="alert alert-danger">
           <AlertTriangle size={20} style={{ flexShrink: 0, marginTop: 2 }} />
           <div style={{ flex: 1 }}>
@@ -244,11 +265,13 @@ export default function TopsisPage() {
       )}
 
       {/* Ringkasan Bobot Aktif */}
-      {isAhpReady && (
+      {displayedWeights.length > 0 && (
         <div className="card">
           <div className="card-header">
             <h3>
-              <Scale size={16} /> Bobot AHP Aktif Anda (CR = {formatNumber(ahpInfo.cr, 6)})
+              <Scale size={16} /> {weightProfileId === 'ahp'
+                ? `Bobot AHP Aktif Anda (CR = ${formatNumber(ahpInfo.cr, 6)})`
+                : `Profil Bobot: ${selectedWeightProfile?.label} (Bobot Langsung)`}
             </h3>
             <Link to="/ahp" className="btn btn-xs btn-secondary">
               Ubah Bobot AHP
@@ -256,7 +279,7 @@ export default function TopsisPage() {
           </div>
           <div className="card-body" style={{ padding: '14px 20px' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-              {(ahpInfo.bobot_kriteria || []).map((b) => (
+              {displayedWeights.map((b) => (
                 <span key={b.kriteria_id} className="badge badge-blue" style={{ padding: '6px 11px' }}>
                   {b.kode} {b.nama}: <strong>{formatNumber(b.bobot, 4)}</strong> (
                   {((b.bobot || 0) * 100).toFixed(1)}%)
@@ -271,14 +294,32 @@ export default function TopsisPage() {
       <form onSubmit={handleProses}>
         <div className="card">
           <div className="card-header">
-            <h3>
-              <Filter size={17} /> Filter Spesifikasi Kandidat (Opsional)
-            </h3>
+              <h3>
+                <Filter size={17} /> Profil Bobot &amp; Filter Spesifikasi Kandidat (Opsional)
+              </h3>
             <button type="button" className="btn btn-xs btn-secondary" onClick={handleResetFilter}>
               <RotateCcw size={13} /> Kosongkan Filter (Semua 50 HP)
             </button>
           </div>
           <div className="card-body">
+            <div className="form-group" style={{ maxWidth: 360, marginBottom: 18 }}>
+              <label>Profil Bobot untuk Perhitungan</label>
+              <select
+                className="form-control"
+                value={weightProfileId}
+                onChange={(e) => {
+                  setWeightProfileId(e.target.value);
+                  setResult(null);
+                  setRequestError('');
+                }}
+              >
+                <option value="ahp">Bobot AHP Aktif</option>
+                {weightProfiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>{profile.label}</option>
+                ))}
+              </select>
+              <span className="form-hint">Profil skenario memakai bobot tetap dan tidak mengubah matriks AHP Anda.</span>
+            </div>
             <div className="grid-4">
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label>Anggaran Maksimum (Rp)</label>
@@ -344,7 +385,7 @@ export default function TopsisPage() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!isAhpReady || processing}
+                disabled={!canRunTopsis || processing}
               >
                 <Sparkles size={16} />
                 {processing ? 'Menghitung TOPSIS...' : 'Proses Rekomendasi TOPSIS'}
